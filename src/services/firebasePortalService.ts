@@ -149,6 +149,8 @@ function mapFirebaseAuthError(err: unknown): Error {
       case 'auth/wrong-password':
       case 'auth/user-not-found':
         return new Error('Invalid college email or password.');
+      case 'auth/invalid-email':
+        return new Error('Please enter a valid college email address.');
       case 'auth/email-already-in-use':
         return new Error('An account with this college email already exists. Try signing in.');
       case 'auth/weak-password':
@@ -157,6 +159,20 @@ function mapFirebaseAuthError(err: unknown): Error {
         return new Error('Too many attempts. Please wait a few minutes and try again.');
       case 'auth/popup-closed-by-user':
         return new Error('Sign-in popup was closed before completing.');
+      case 'auth/popup-blocked':
+        return new Error('Your browser blocked the Google Sign-In popup. Please allow popups for this site and try again.');
+      case 'auth/cancelled-popup-request':
+        return new Error('Sign-in was superseded by another popup request. Please try again.');
+      case 'auth/unauthorized-domain':
+        return new Error('This app domain is not authorized in Firebase Authentication settings yet.');
+      case 'auth/network-request-failed':
+        return new Error('Network error reaching Firebase Authentication. Check your connection and try again.');
+      case 'auth/web-storage-unsupported':
+        return new Error('Browser storage or third-party cookies are disabled. Enable cookies or open the app in a new tab to sign in.');
+      case 'auth/internal-error':
+        return new Error(
+          'Unable to complete authentication in this browser window. Allow popups and third-party Google sign-in scripts, or open the app in a new tab and try again.'
+        );
       case 'auth/operation-not-allowed':
         return new Error(
           'Email/Password sign-in is not enabled in Firebase Console yet. Enable it under Authentication -> Sign-in method, or use Continue with Google.'

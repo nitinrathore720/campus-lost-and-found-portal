@@ -9,19 +9,40 @@ export function createHelmetMiddleware() {
       ? {
           directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: ["'self'"],
+            scriptSrc: [
+              "'self'",
+              'https://apis.google.com',
+              'https://www.gstatic.com',
+              'https://www.google.com',
+              'https://accounts.google.com',
+            ],
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-            connectSrc: ["'self'", 'https:'],
+            connectSrc: ["'self'", 'https:', 'wss:'],
+            frameSrc: [
+              "'self'",
+              'https://*.firebaseapp.com',
+              'https://*.web.app',
+              'https://accounts.google.com',
+              'https://www.google.com',
+              'https://www.gstatic.com',
+            ],
+            workerSrc: ["'self'", 'blob:'],
             objectSrc: ["'none'"],
-            frameAncestors: ["'self'", 'https://aistudio.google.com', 'https://*.usercontent.goog'],
+            frameAncestors: [
+              "'self'",
+              'https://aistudio.google.com',
+              'https://*.usercontent.goog',
+              'https://*.google.com',
+            ],
           },
         }
       : false,
     xFrameOptions: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     crossOriginEmbedderPolicy: false,
-    crossOriginResourcePolicy: { policy: 'same-site' },
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
   });
 }
 
