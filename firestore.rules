@@ -38,7 +38,8 @@ service cloud.firestore {
         && 'email' in request.auth.token
         && (
           request.auth.token.email.lower() == 'nitin.gla_cs26@gla.ac.in' ||
-          request.auth.token.email.lower() == 'nitinrathore1230@gmail.com'
+          request.auth.token.email.lower() == 'nitinrathore1230@gmail.com' ||
+          request.auth.token.email.lower() == 'nitinnitinq21@gmail.com'
         );
     }
 

@@ -60,12 +60,17 @@ import {
   generateHandoverCode,
   validateImageFile,
 } from '../utils/itemLogic';
+import {
+  DEMO_CAMPUS_ITEMS,
+  DEMO_ITEM_SEEDS,
+} from '../data/demoItems';
 import type { ClaimDecisionPayload, CreateClaimPayload } from './claimService';
 import type { CreateItemPayload, UpdateItemPayload } from './itemService';
 
 const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
   'nitin.gla_cs26@gla.ac.in',
   'nitinrathore1230@gmail.com',
+  'nitinnitinq21@gmail.com',
 ]);
 
 const ALL_ITEM_STATUSES: ItemStatus[] = ['active', 'matched', 'claimed', 'returned', 'closed'];
@@ -694,6 +699,19 @@ export const firebasePortalService = {
 
       const batches = await Promise.all(queries);
       const merged = batches.flat();
+      if (merged.length === 0) {
+        let databaseIsEmpty = readLost && readFound;
+        if (!databaseIsEmpty) {
+          const otherCol = readLost ? 'found_items' : 'lost_items';
+          const otherSnap = await getDocs(
+            query(collection(db, otherCol), where('status', 'in', ALL_ITEM_STATUSES), limit(1))
+          );
+          databaseIsEmpty = otherSnap.empty;
+        }
+        if (databaseIsEmpty) {
+          return filterAndSortItems(DEMO_CAMPUS_ITEMS, filters);
+        }
+      }
       return filterAndSortItems(merged, filters);
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, readFound ? 'found_items' : 'lost_items');
@@ -720,7 +738,9 @@ export const firebasePortalService = {
     if (!safeId) return null;
     try {
       const located = await this.getItemLocation(safeId);
-      if (!located) return null;
+      if (!located) {
+        return DEMO_CAMPUS_ITEMS.find((item) => item.id === safeId) ?? null;
+      }
       return buildCampusItemFromDoc(
         safeId,
         located.data,
@@ -956,6 +976,11 @@ export const firebasePortalService = {
 
     const foundSnap = await getDoc(doc(db, 'found_items', safeItemId));
     if (!foundSnap.exists()) {
+      if (DEMO_CAMPUS_ITEMS.some((d) => d.id === safeItemId)) {
+        throw new Error(
+          'This is a preview sample item. Sign in as Help-Desk Admin and save sample items to Firestore (or claim a live item) to submit verification.'
+        );
+      }
       throw new Error('Only found items can be claimed through verification.');
     }
     const item = buildCampusItemFromDoc(foundSnap.id, foundSnap.data(), 'found');
@@ -1413,7 +1438,12 @@ export const firebasePortalService = {
 
     const safeItemId = sanitizeId(itemId);
     const located = await this.getItemLocation(safeItemId);
-    if (!located) throw new Error('Item not found.');
+    if (!located) {
+      if (DEMO_CAMPUS_ITEMS.some((d) => d.id === safeItemId)) {
+        throw new Error('Preview sample items cannot be flagged until saved to Firestore.');
+      }
+      throw new Error('Item not found.');
+    }
 
     const itemType: ItemType = located.col === 'lost_items' ? 'lost' : 'found';
     const reportId = `report-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1598,81 +1628,6 @@ export const firebasePortalService = {
         return 0;
       }
 
-      const samples: Array<Omit<CreateItemPayload, 'date_event'> & { photo: string }> = [
-        {
-          type: 'found',
-          category: 'Stationery',
-          title: 'Blue Spiral Lecture Notebook & Black Gel Pen',
-          location: 'Library',
-          description: 'Found on quiet study table #4 on the second floor of Central Library with handwritten calculus formulas inside.',
-          distinguishing_note: 'Small university emblem sticker on inside back cover.',
-          photo: '/src/assets/images/item_blue_notebook_1796795757615.jpg',
-        },
-        {
-          type: 'found',
-          category: 'Stationery',
-          title: 'Casio Scientific Calculator & Drafting Pencil Set',
-          location: 'Library',
-          description: 'Turned in at the Central Library circulation counter near the reference section.',
-          distinguishing_note: 'Initials etched softly near the battery cover.',
-          photo: '/src/assets/images/item_library_stationery_1796795757507.jpg',
-        },
-        {
-          type: 'found',
-          category: 'Stationery',
-          title: 'Zippered Canvas Pencil Case with Highlighters',
-          location: 'Library',
-          description: 'Discovered beside the Library printer kiosk containing pastel highlighters and brass ruler.',
-          distinguishing_note: 'Keyring tag clipped to zipper pull.',
-          photo: '/src/assets/images/item_library_stationery_1796795757507.jpg',
-        },
-        {
-          type: 'found',
-          category: 'Electronics',
-          title: 'Matte Black Wireless Over-Ear Headphones',
-          location: 'Main Block',
-          description: 'Found neatly folded inside a fabric sleeve beside Lecture Hall B12.',
-          distinguishing_note: 'Small scuff mark on the left ear cup hinge.',
-          photo: '/src/assets/images/item_wireless_headphones_1796795757753.jpg',
-        },
-        {
-          type: 'found',
-          category: 'Accessories',
-          title: 'Brushed Stainless Steel Insulated Water Bottle',
-          location: 'Cafeteria',
-          description: 'Left on the window counter in the Main Cafeteria during lunch break.',
-          distinguishing_note: 'Dented base rim and dark matte cap.',
-          photo: '/src/assets/images/item_water_bottle_1796795757548.jpg',
-        },
-        {
-          type: 'lost',
-          category: 'Bags',
-          title: 'Navy Campus Backpack with Laptop Sleeve',
-          location: 'Student Union',
-          description: 'Left near the Student Union lounge seating area during afternoon club fair.',
-          distinguishing_note: 'Keychain carabiner clipped to the front zipper.',
-          photo: '/src/assets/images/item_campus_backpack_1796795758223.jpg',
-        },
-        {
-          type: 'found',
-          category: 'Documents & ID Cards',
-          title: 'Student Campus Smart Card & Keys in Clear Lanyard',
-          location: 'Computer Center',
-          description: 'Handed to Lab Assistant at Computer Center Terminal Room 2. Name redacted for privacy.',
-          distinguishing_note: 'Violet woven lanyard with metallic clasp.',
-          photo: '/src/assets/images/item_glasses_keys_1796795758720.jpg',
-        },
-        {
-          type: 'lost',
-          category: 'Books',
-          title: 'Data Structures & Algorithms Hardcover Textbook',
-          location: 'Science Building',
-          description: 'Misplaced in Physics Seminar Hall C after afternoon tutorial session.',
-          distinguishing_note: 'Sticky index tabs along chapters 4 and 7.',
-          photo: '/src/assets/images/item_blue_notebook_1796795757615.jpg',
-        },
-      ];
-
       const batch = writeBatch(db);
 
       ITEM_CATEGORIES.forEach((catName, idx) => {
@@ -1687,10 +1642,9 @@ export const firebasePortalService = {
         });
       });
 
-      samples.forEach((sample, idx) => {
+      DEMO_ITEM_SEEDS.forEach((sample) => {
         const targetCol = collectionForItemType(sample.type);
-        const itemId = `seed-${sample.type}-${idx + 1}`;
-        batch.set(doc(db, targetCol, itemId), {
+        batch.set(doc(db, targetCol, sample.id), {
           reporterId: profile.id,
           reporterLabel: clampString(
             `Verified Campus Member · ${profile.department}`,
@@ -1713,12 +1667,12 @@ export const firebasePortalService = {
 
       batch.set(metaRef, {
         seededBy: profile.id,
-        itemCount: samples.length,
+        itemCount: DEMO_ITEM_SEEDS.length,
         createdAt: serverTimestamp(),
       });
 
       await batch.commit();
-      return samples.length;
+      return DEMO_ITEM_SEEDS.length;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'meta/seed_v1');
     }

@@ -37,6 +37,7 @@ import {
   Tilt3DCard,
 } from '../components/ui/MotionPrimitives';
 import { formatRelativeTime } from '../utils/itemLogic';
+import { DEMO_REPORTER_ID } from '../data/demoItems';
 
 export const AdminPanelPage: React.FC = () => {
   const { user } = useAuth();
@@ -210,7 +211,7 @@ export const AdminPanelPage: React.FC = () => {
               Claim Verification &amp; Operations
             </h1>
           </div>
-          {!loading && items.length === 0 && (
+          {!loading && (items.length === 0 || items.every((i) => i.reporter_id === DEMO_REPORTER_ID)) && (
             <PremiumButton
               type="button"
               variant="secondary"

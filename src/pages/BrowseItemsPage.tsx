@@ -31,6 +31,7 @@ import {
   Tilt3DCard,
 } from '../components/ui/MotionPrimitives';
 import { formatRelativeTime } from '../utils/itemLogic';
+import { DEMO_REPORTER_ID } from '../data/demoItems';
 
 const PAGE_SIZE = 6;
 
@@ -123,6 +124,7 @@ export const BrowseItemsPage: React.FC = () => {
 
   const visibleItems = items.slice(0, visibleCount);
   const hasMore = visibleCount < items.length;
+  const isShowingPreviewDemo = items.length > 0 && items.every((i) => i.reporter_id === DEMO_REPORTER_ID);
   const hasActiveFilters =
     search.trim() !== '' ||
     typeFilter !== 'all' ||
@@ -144,6 +146,38 @@ export const BrowseItemsPage: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isStaffOrAdmin && isShowingPreviewDemo && (
+              <PremiumButton
+                type="button"
+                variant="secondary"
+                loading={seeding}
+                onClick={async () => {
+                  setSeeding(true);
+                  setError(null);
+                  try {
+                    await itemService.seedInitialCampusItems();
+                    const fresh = await itemService.listItems({
+                      search,
+                      type: typeFilter,
+                      category,
+                      location: locationFilter,
+                      dateRange,
+                      sort: sortOrder,
+                    });
+                    setItems(fresh);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : 'Unable to save sample campus items.'
+                    );
+                  } finally {
+                    setSeeding(false);
+                  }
+                }}
+                className="px-3.5 py-2 text-xs whitespace-nowrap"
+              >
+                {seeding ? 'Saving to Firestore...' : 'Save Demo Items to Firestore'}
+              </PremiumButton>
+            )}
             <PremiumButton
               type="button"
               variant="secondary"
