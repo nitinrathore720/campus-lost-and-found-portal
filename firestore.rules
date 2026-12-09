@@ -221,7 +221,7 @@ service cloud.firestore {
     // Private User Profiles (PII strictly isolated to Owner or Staff/Admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isStaffOrAdmin());
-      allow list: if isStaffOrAdmin() && existing().uid is string;
+      allow list: if isStaffOrAdmin() && existing().role in ['student', 'staff', 'admin'];
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)

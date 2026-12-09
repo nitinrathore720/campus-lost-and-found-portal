@@ -714,6 +714,13 @@ export const firebasePortalService = {
       }
       return filterAndSortItems(merged, filters);
     } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code: string }).code)
+          : '';
+      if (!auth.currentUser && code.includes('permission-denied')) {
+        return filterAndSortItems(DEMO_CAMPUS_ITEMS, filters);
+      }
       handleFirestoreError(error, OperationType.LIST, readFound ? 'found_items' : 'lost_items');
     }
   },
@@ -747,6 +754,13 @@ export const firebasePortalService = {
         located.col === 'lost_items' ? 'lost' : 'found'
       );
     } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code: string }).code)
+          : '';
+      if (!auth.currentUser && code.includes('permission-denied')) {
+        return DEMO_CAMPUS_ITEMS.find((item) => item.id === safeId) ?? null;
+      }
       handleFirestoreError(error, OperationType.GET, `found_items/${safeId}`);
     }
   },
@@ -974,14 +988,33 @@ export const firebasePortalService = {
       throw new Error('You already have an active claim for this item. Track it in My Claims.');
     }
 
-    const foundSnap = await getDoc(doc(db, 'found_items', safeItemId));
+    let foundSnap = await getDoc(doc(db, 'found_items', safeItemId));
     if (!foundSnap.exists()) {
-      if (DEMO_CAMPUS_ITEMS.some((d) => d.id === safeItemId)) {
-        throw new Error(
-          'This is a preview sample item. Sign in as Help-Desk Admin and save sample items to Firestore (or claim a live item) to submit verification.'
-        );
+      const demoSeed = DEMO_ITEM_SEEDS.find((d) => d.id === safeItemId && d.type === 'found');
+      if (!demoSeed) {
+        throw new Error('Only found items can be claimed through verification.');
       }
-      throw new Error('Only found items can be claimed through verification.');
+      const demoDocData: Record<string, unknown> = {
+        reporterId: profile.id,
+        reporterLabel: 'Verified Campus Member · Help-Desk Sample',
+        type: demoSeed.type,
+        category: clampString(demoSeed.category, 2, 48, 'Other'),
+        title: clampString(demoSeed.title, 3, 120, 'Campus Item'),
+        location: clampString(demoSeed.location, 2, 80, 'Library'),
+        description: clampString(demoSeed.description, 10, 1200, 'Campus found item.'),
+        status: 'active',
+        photoUrls: [demoSeed.photo],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (demoSeed.distinguishing_note?.trim()) {
+        demoDocData.distinguishingNote = demoSeed.distinguishing_note.trim().slice(0, 240);
+      }
+      await setDoc(doc(db, 'found_items', safeItemId), demoDocData);
+      foundSnap = await getDoc(doc(db, 'found_items', safeItemId));
+      if (!foundSnap.exists()) {
+        throw new Error('Unable to initialize item for claim submission.');
+      }
     }
     const item = buildCampusItemFromDoc(foundSnap.id, foundSnap.data(), 'found');
     if (item.status === 'returned' || item.status === 'closed') {
@@ -1437,12 +1470,32 @@ export const firebasePortalService = {
     if (!profile) throw new Error('Please sign in with a verified email to report a listing issue.');
 
     const safeItemId = sanitizeId(itemId);
-    const located = await this.getItemLocation(safeItemId);
+    let located = await this.getItemLocation(safeItemId);
     if (!located) {
-      if (DEMO_CAMPUS_ITEMS.some((d) => d.id === safeItemId)) {
-        throw new Error('Preview sample items cannot be flagged until saved to Firestore.');
+      const demoSeed = DEMO_ITEM_SEEDS.find((d) => d.id === safeItemId);
+      if (!demoSeed) {
+        throw new Error('Item not found.');
       }
-      throw new Error('Item not found.');
+      const targetCol = collectionForItemType(demoSeed.type);
+      const demoDocData: Record<string, unknown> = {
+        reporterId: profile.id,
+        reporterLabel: 'Verified Campus Member · Help-Desk Sample',
+        type: demoSeed.type,
+        category: clampString(demoSeed.category, 2, 48, 'Other'),
+        title: clampString(demoSeed.title, 3, 120, 'Campus Item'),
+        location: clampString(demoSeed.location, 2, 80, 'Library'),
+        description: clampString(demoSeed.description, 10, 1200, 'Campus item.'),
+        status: 'active',
+        photoUrls: [demoSeed.photo],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (demoSeed.distinguishing_note?.trim()) {
+        demoDocData.distinguishingNote = demoSeed.distinguishing_note.trim().slice(0, 240);
+      }
+      await setDoc(doc(db, targetCol, safeItemId), demoDocData);
+      located = await this.getItemLocation(safeItemId);
+      if (!located) throw new Error('Item not found.');
     }
 
     const itemType: ItemType = located.col === 'lost_items' ? 'lost' : 'found';
@@ -1519,7 +1572,13 @@ export const firebasePortalService = {
   async listAllUsers(): Promise<User[]> {
     const usersPath = 'users';
     try {
-      const snap = await getDocs(query(collection(db, usersPath), limit(100)));
+      const snap = await getDocs(
+        query(
+          collection(db, usersPath),
+          where('role', 'in', ['student', 'staff', 'admin']),
+          limit(100)
+        )
+      );
       return snap.docs
         .map((d) => {
           const data = d.data();
@@ -1642,7 +1701,17 @@ export const firebasePortalService = {
         });
       });
 
-      DEMO_ITEM_SEEDS.forEach((sample) => {
+      const existingSnapshots = await Promise.all(
+        DEMO_ITEM_SEEDS.map((sample) =>
+          getDoc(doc(db, collectionForItemType(sample.type), sample.id))
+        )
+      );
+
+      let seededCount = 0;
+      DEMO_ITEM_SEEDS.forEach((sample, idx) => {
+        if (existingSnapshots[idx]?.exists()) {
+          return;
+        }
         const targetCol = collectionForItemType(sample.type);
         batch.set(doc(db, targetCol, sample.id), {
           reporterId: profile.id,
@@ -1663,6 +1732,7 @@ export const firebasePortalService = {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        seededCount += 1;
       });
 
       batch.set(metaRef, {
@@ -1672,7 +1742,7 @@ export const firebasePortalService = {
       });
 
       await batch.commit();
-      return DEMO_ITEM_SEEDS.length;
+      return seededCount || DEMO_ITEM_SEEDS.length;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'meta/seed_v1');
     }
