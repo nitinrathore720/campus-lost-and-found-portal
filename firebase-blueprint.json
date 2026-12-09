@@ -1,0 +1,518 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private campus member profile isolated per user ID containing PII and authoritative role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the campus member."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Full display name of the campus member."
+        },
+        "collegeEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Institutional or verified Google email address."
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9\\-_]+$",
+          "description": "Campus student or staff identifier."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Academic department or campus help-desk division."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "staff", "admin"],
+          "maxLength": 16,
+          "description": "Authoritative role; self-registration always assigns student."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "fullName", "collegeEmail", "studentId", "department", "role", "createdAt", "updatedAt"]
+    },
+    "RoleGrant": {
+      "title": "RoleGrant",
+      "description": "Trusted staff or admin role grant document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "CampusItem": {
+      "title": "CampusItem",
+      "description": "Public-safe lost or found campus item listing containing zero reporter PII.",
+      "type": "object",
+      "properties": {
+        "reporterId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["lost", "found"],
+          "maxLength": 10
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "matched", "claimed", "returned", "closed"],
+          "maxLength": 16
+        },
+        "dateEvent": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "distinguishingNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "photoUrls": {
+          "type": "array",
+          "description": "Bounded list (max 4) of item photo URLs or compact static asset paths."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "reporterId",
+        "reporterLabel",
+        "type",
+        "category",
+        "title",
+        "location",
+        "description",
+        "status",
+        "photoUrls",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ItemIssueReport": {
+      "title": "ItemIssueReport",
+      "description": "Moderation report attached under a parent item listing.",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["itemId", "reporterId", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "ItemClaim": {
+      "title": "ItemClaim",
+      "description": "Confidential ownership claim readable only by the claimant and authorized Help-Desk staff/admins.",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "claimantDepartment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "claimantStudentId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "privateProof": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1000
+        },
+        "supportingFileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "completed", "withdrawn"],
+          "maxLength": 16
+        },
+        "handoverCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "reviewerNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "itemId",
+        "claimantId",
+        "claimantName",
+        "claimantDepartment",
+        "claimantStudentId",
+        "privateProof",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClaimHandover": {
+      "title": "ClaimHandover",
+      "description": "One-time handover verification record storing SHA-256 verification hash.",
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["issued", "completed", "expired"],
+          "maxLength": 16
+        },
+        "issuedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["claimId", "itemId", "claimantId", "codeHash", "status", "issuedBy", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "User-scoped notification alert.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "claim_submitted",
+            "claim_approved",
+            "claim_rejected",
+            "handover_verification",
+            "handover_completed",
+            "matching_item_found"
+          ],
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500
+        },
+        "relatedItemId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "relatedClaimId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "type", "title", "message", "isRead", "createdAt", "updatedAt"]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "description": "User notification delivery preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchingItems": {
+          "type": "boolean"
+        },
+        "claimUpdates": {
+          "type": "boolean"
+        },
+        "handoverReminders": {
+          "type": "boolean"
+        },
+        "emailDigest": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "matchingItems", "claimUpdates", "handoverReminders", "emailDigest", "updatedAt"]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "Help-desk audit activity log.",
+      "type": "object",
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["student", "staff", "admin"],
+          "maxLength": 16
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "targetLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["actorId", "actorName", "actorRole", "action", "targetLabel", "createdAt"]
+    },
+    "SeedMetadata": {
+      "title": "SeedMetadata",
+      "description": "One-time sample campus dataset sentinel document.",
+      "type": "object",
+      "properties": {
+        "seededBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seededBy", "itemCount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents isolated per user ID."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/RoleGrant" },
+      "description": "Trusted administrator grant documents."
+    },
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/RoleGrant" },
+      "description": "Trusted help-desk staff grant documents."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CampusItem" },
+      "description": "Public-safe lost and found item catalog."
+    },
+    "/items/{itemId}/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/ItemIssueReport" },
+      "description": "Issue reports scoped under parent item listing."
+    },
+    "/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/ItemClaim" },
+      "description": "Confidential ownership claims isolated to claimant and staff/admin."
+    },
+    "/handovers/{claimId}": {
+      "schema": { "$ref": "#/entities/ClaimHandover" },
+      "description": "Hashed one-time handover verification records."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User-scoped notifications."
+    },
+    "/notification_preferences/{userId}": {
+      "schema": { "$ref": "#/entities/NotificationPreferences" },
+      "description": "Per-user notification preference flags."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogEntry" },
+      "description": "Audit log entries visible to Help-Desk staff and admins."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMetadata" },
+      "description": "One-time sample campus dataset sentinel guard."
+    }
+  }
+}

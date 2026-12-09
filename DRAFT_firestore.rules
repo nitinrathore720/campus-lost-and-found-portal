@@ -1,0 +1,445 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Global Security & Identity Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && 'email' in request.auth.token && request.auth.token.email.lower() == 'nitinrathore1230@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function isStaffOrAdmin() {
+      return isAdmin() || isStaff();
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2 & 4: Entity Validation Blueprints (Synced with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'collegeEmail', 'studentId', 'department', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'collegeEmail', 'studentId', 'department', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.collegeEmail is string && data.collegeEmail.size() >= 5 && data.collegeEmail.size() <= 160
+        && data.studentId is string && data.studentId.size() >= 3 && data.studentId.size() <= 32 && data.studentId.matches('^[A-Za-z0-9\\-_]+$')
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 80
+        && data.role is string && data.role.size() <= 16 && data.role in ['student', 'staff', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCampusItem(data) {
+      return data.keys().hasAll(['reporterId', 'reporterLabel', 'type', 'category', 'title', 'location', 'description', 'status', 'photoUrls', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reporterId', 'reporterLabel', 'type', 'category', 'title', 'location', 'description', 'status', 'dateEvent', 'distinguishingNote', 'photoUrls', 'createdAt', 'updatedAt'])
+        && isValidId(data.reporterId)
+        && data.reporterLabel is string && data.reporterLabel.size() >= 2 && data.reporterLabel.size() <= 100
+        && data.type is string && data.type.size() <= 10 && data.type in ['lost', 'found']
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 80
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1200
+        && data.status is string && data.status.size() <= 16 && data.status in ['active', 'matched', 'claimed', 'returned', 'closed']
+        && (!('dateEvent' in data) || (data.dateEvent is string && data.dateEvent.size() <= 32))
+        && (!('distinguishingNote' in data) || (data.distinguishingNote is string && data.distinguishingNote.size() <= 240))
+        && data.photoUrls is list && data.photoUrls.size() <= 4
+        && (data.photoUrls.size() == 0 || (data.photoUrls[0] is string && data.photoUrls[0].size() >= 1 && data.photoUrls[0].size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIssueReport(data, itemId) {
+      return data.keys().hasAll(['itemId', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.itemId)
+        && data.itemId == itemId
+        && isValidId(data.reporterId)
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 120
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 600
+        && data.status is string && data.status.size() <= 16 && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidItemClaim(data) {
+      return data.keys().hasAll(['itemId', 'claimantId', 'claimantName', 'claimantDepartment', 'claimantStudentId', 'privateProof', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'claimantId', 'claimantName', 'claimantDepartment', 'claimantStudentId', 'privateProof', 'supportingFileName', 'status', 'handoverCode', 'reviewerNote', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.itemId)
+        && isValidId(data.claimantId)
+        && data.claimantName is string && data.claimantName.size() >= 2 && data.claimantName.size() <= 80
+        && data.claimantDepartment is string && data.claimantDepartment.size() >= 2 && data.claimantDepartment.size() <= 80
+        && data.claimantStudentId is string && data.claimantStudentId.size() >= 3 && data.claimantStudentId.size() <= 32
+        && data.privateProof is string && data.privateProof.size() >= 10 && data.privateProof.size() <= 1000
+        && (!('supportingFileName' in data) || (data.supportingFileName is string && data.supportingFileName.size() <= 120))
+        && data.status is string && data.status.size() <= 16 && data.status in ['pending', 'approved', 'rejected', 'completed', 'withdrawn']
+        && (!('handoverCode' in data) || (data.handoverCode is string && data.handoverCode.size() <= 16))
+        && (!('reviewerNote' in data) || (data.reviewerNote is string && data.reviewerNote.size() <= 500))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClaimHandover(data, claimId) {
+      return data.keys().hasAll(['claimId', 'itemId', 'claimantId', 'codeHash', 'status', 'issuedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['claimId', 'itemId', 'claimantId', 'codeHash', 'status', 'issuedBy', 'verifiedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.claimId)
+        && data.claimId == claimId
+        && isValidId(data.itemId)
+        && isValidId(data.claimantId)
+        && data.codeHash is string && data.codeHash.size() == 64
+        && data.status is string && data.status.size() <= 16 && data.status in ['issued', 'completed', 'expired']
+        && data.issuedBy is string && data.issuedBy.size() >= 1 && data.issuedBy.size() <= 128
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'type', 'title', 'message', 'isRead', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'type', 'title', 'message', 'relatedItemId', 'relatedClaimId', 'isRead', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.type is string && data.type.size() <= 32
+        && data.type in ['claim_submitted', 'claim_approved', 'claim_rejected', 'handover_verification', 'handover_completed', 'matching_item_found']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 500
+        && (!('relatedItemId' in data) || (data.relatedItemId is string && data.relatedItemId.size() <= 128))
+        && (!('relatedClaimId' in data) || (data.relatedClaimId is string && data.relatedClaimId.size() <= 128))
+        && data.isRead is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPreferences(data, userId) {
+      return data.keys().hasAll(['userId', 'matchingItems', 'claimUpdates', 'handoverReminders', 'emailDigest', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'matchingItems', 'claimUpdates', 'handoverReminders', 'emailDigest', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.matchingItems is bool
+        && data.claimUpdates is bool
+        && data.handoverReminders is bool
+        && data.emailDigest is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorId', 'actorName', 'actorRole', 'action', 'targetLabel', 'createdAt'])
+        && data.keys().hasOnly(['actorId', 'actorName', 'actorRole', 'action', 'targetLabel', 'createdAt'])
+        && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 80
+        && data.actorRole is string && data.actorRole.size() <= 16 && data.actorRole in ['student', 'staff', 'admin']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 180
+        && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 140
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seededBy', 'itemCount', 'createdAt'])
+        && data.keys().hasOnly(['seededBy', 'itemCount', 'createdAt'])
+        && isValidId(data.seededBy)
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 20
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Private User Profiles (PII strictly isolated to Owner or Staff/Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaffOrAdmin());
+      allow list: if isStaffOrAdmin() && existing().uid is string;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && isOwner(userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'student' || (isBootstrappedAdmin() && incoming().role == 'admin'));
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().collegeEmail == existing().collegeEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentId', 'department', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentId', 'department', 'role', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admin Role Allowlist
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidRoleGrant(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Help-Desk Staff Role Allowlist
+    match /staff/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidRoleGrant(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Public-Safe Lost & Found Item Catalog (Zero PII)
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && (resource == null || existing().status in ['active', 'matched', 'claimed', 'returned', 'closed']);
+      allow list: if existing().status in ['active', 'matched', 'claimed', 'returned', 'closed'];
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidCampusItem(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidCampusItem(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Staff/Admin moderation & lifecycle status transition
+          (isStaffOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'status', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt'])) ||
+          // Reporter editing active/matched listing (cannot alter status or terminal items)
+          (existing().reporterId == request.auth.uid && !(existing().status in ['returned', 'closed']) && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt']))
+        );
+      allow delete: if isValidId(itemId) && isStaffOrAdmin();
+
+      // Nested Item Issue Reports (Master Gate checks parent item existence)
+      match /issues/{issueId} {
+        allow get: if isValidId(itemId) && isValidId(issueId) && isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
+        allow list: if isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(issueId)
+          && isValidIssueReport(incoming(), itemId)
+          && incoming().reporterId == request.auth.uid
+          && incoming().status == 'open'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/items/$(itemId));
+        allow update: if isStaffOrAdmin()
+          && isValidId(itemId)
+          && isValidId(issueId)
+          && isValidIssueReport(incoming(), itemId)
+          && existing().status == 'open'
+          && incoming().status == 'resolved'
+          && incoming().reporterId == existing().reporterId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      }
+    }
+
+    // Confidential Ownership Claims (Restricted to Claimant & Help-Desk Staff/Admin)
+    match /claims/{claimId} {
+      allow get: if isValidId(claimId) && isVerifiedUser() && (existing().claimantId == request.auth.uid || isStaffOrAdmin());
+      allow list: if isVerifiedUser() && (existing().claimantId == request.auth.uid || isStaffOrAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(claimId)
+        && isValidItemClaim(incoming())
+        && incoming().claimantId == request.auth.uid
+        && incoming().status == 'pending'
+        && !('handoverCode' in incoming())
+        && !('reviewerNote' in incoming())
+        && !('reviewedBy' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/items/$(incoming().itemId))
+        && !(get(/databases/$(database)/documents/items/$(incoming().itemId)).data.status in ['returned', 'closed']);
+      allow update: if isVerifiedUser()
+        && isValidId(claimId)
+        && isValidItemClaim(incoming())
+        && incoming().itemId == existing().itemId
+        && incoming().claimantId == existing().claimantId
+        && incoming().privateProof == existing().privateProof
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Claimant withdraws own pending claim
+          (existing().claimantId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'withdrawn'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          // Action 2: Staff/Admin approves pending claim atomically with handover record
+          (isStaffOrAdmin()
+            && existing().status == 'pending'
+            && incoming().status == 'approved'
+            && 'handoverCode' in incoming()
+            && incoming().handoverCode.size() >= 6
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handoverCode', 'reviewerNote', 'reviewedBy', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/handovers/$(claimId))) ||
+          // Action 3: Staff/Admin rejects pending claim
+          (isStaffOrAdmin()
+            && existing().status == 'pending'
+            && incoming().status == 'rejected'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerNote', 'reviewedBy', 'updatedAt'])) ||
+          // Action 4: Staff/Admin completes handover atomically with handover completion
+          (isStaffOrAdmin()
+            && existing().status == 'approved'
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/handovers/$(claimId)).data.status == 'completed') ||
+          // Admin override on claim status/review corrections
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handoverCode', 'reviewerNote', 'reviewedBy', 'updatedAt']))
+        );
+      allow delete: if isValidId(claimId) && isAdmin();
+    }
+
+    // Hashed One-Time Handover Records (Atomic sibling with /claims/{claimId})
+    match /handovers/{claimId} {
+      allow get: if isValidId(claimId) && isVerifiedUser() && (existing().claimantId == request.auth.uid || isStaffOrAdmin());
+      allow list: if isVerifiedUser() && (existing().claimantId == request.auth.uid || isStaffOrAdmin());
+      allow create: if isStaffOrAdmin()
+        && isValidId(claimId)
+        && isValidClaimHandover(incoming(), claimId)
+        && incoming().status == 'issued'
+        && incoming().issuedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/claims/$(claimId)).data.status == 'approved';
+      allow update: if isStaffOrAdmin()
+        && isValidId(claimId)
+        && isValidClaimHandover(incoming(), claimId)
+        && existing().status == 'issued'
+        && incoming().status == 'completed'
+        && incoming().claimId == existing().claimId
+        && incoming().itemId == existing().itemId
+        && incoming().claimantId == existing().claimantId
+        && incoming().codeHash == existing().codeHash
+        && incoming().issuedBy == existing().issuedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBy', 'updatedAt'])
+        && getAfter(/databases/$(database)/documents/claims/$(claimId)).data.status == 'completed';
+    }
+
+    // User-Scoped Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerifiedUser() && (existing().userId == request.auth.uid || isStaffOrAdmin());
+      allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isStaffOrAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().userId == request.auth.uid || isStaffOrAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']);
+      allow delete: if isValidId(notificationId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Per-User Notification Preferences
+    match /notification_preferences/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
+      allow create, update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidNotificationPreferences(incoming(), userId)
+        && incoming().updatedAt == request.time;
+    }
+
+    // Audit Activity Logs
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isStaffOrAdmin();
+      allow list: if isStaffOrAdmin() && existing().actorRole in ['student', 'staff', 'admin'];
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (incoming().actorRole == 'student' || isStaffOrAdmin());
+    }
+
+    // CollectionGroup rule for Admin Panel issue moderation queue
+    match /{path=**}/issues/{issueId} {
+      allow get, list: if isStaffOrAdmin() && existing().status in ['open', 'resolved'];
+    }
+
+    // One-time sample seeding sentinel guard
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (resource == null || existing().itemCount >= 0);
+      allow create: if isVerifiedUser()
+        && isValidId(docId)
+        && docId == 'seed_v1'
+        && isValidSeedMeta(incoming())
+        && incoming().seededBy == request.auth.uid
+        && incoming().createdAt == request.time;
+    }
+  }
+}
