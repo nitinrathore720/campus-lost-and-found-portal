@@ -55,7 +55,6 @@ function validatePayloadAgainstBlueprint(
     return { allowed: false, reason: 'INVALID_ID_FORMAT' };
   }
 
-  // Strict key check (blocks shadow/ghost fields)
   const allowedKeys = Object.keys(entity.properties);
   const payloadKeys = Object.keys(payload);
   for (const key of payloadKeys) {
@@ -69,7 +68,6 @@ function validatePayloadAgainstBlueprint(
     }
   }
 
-  // Schema boundary checks synced with blueprint
   for (const [key, prop] of Object.entries(entity.properties)) {
     if (!(key in payload)) continue;
     const val = payload[key];
@@ -94,7 +92,6 @@ function validatePayloadAgainstBlueprint(
     }
   }
 
-  // Temporal check
   if (ctx.requestTime !== undefined) {
     if (!ctx.existing && payload.createdAt !== ctx.requestTime) {
       return { allowed: false, reason: 'TIMESTAMP_FORGERY_CREATED_AT' };
@@ -104,7 +101,6 @@ function validatePayloadAgainstBlueprint(
     }
   }
 
-  // Entity-specific RBAC & invariants
   if (entityName === 'UserProfile') {
     if (payload.uid !== ctx.authUid) return { allowed: false, reason: 'UID_SPOOFING' };
     if (!ctx.existing && payload.role !== 'student' && !ctx.isAdmin) {
@@ -121,10 +117,13 @@ function validatePayloadAgainstBlueprint(
     }
   }
 
-  if (entityName === 'ItemClaim') {
+  if (entityName === 'ItemClaim' || entityName === 'ItemIssueReport') {
     if (!ctx.parentExists && !ctx.existing) {
-      return { allowed: false, reason: 'ORPHANED_CLAIM' };
+      return { allowed: false, reason: 'ORPHANED_REFERENCE' };
     }
+  }
+
+  if (entityName === 'ItemClaim') {
     if (!ctx.existing && payload.claimantId !== ctx.authUid) {
       return { allowed: false, reason: 'CLAIMANT_SPOOFING' };
     }
@@ -147,15 +146,17 @@ function validatePayloadAgainstBlueprint(
 test('Firestore rules cover every collection defined in firebase-blueprint.json', () => {
   assert.match(activeRules, /rules_version\s*=\s*'2';/);
   assert.match(activeRules, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
-  assert.match(activeRules, /nitinrathore1230@gmail\.com/);
+  assert.match(activeRules, /nitin\.gla_cs26@gla\.ac\.in/);
   assert.match(activeRules, /request\.auth\.token\.email_verified == true/);
 
   const requiredMatches = [
     '/users/{userId}',
     '/admins/{userId}',
     '/staff/{userId}',
-    '/items/{itemId}',
-    '/issues/{issueId}',
+    '/categories/{categoryId}',
+    '/lost_items/{itemId}',
+    '/found_items/{itemId}',
+    '/reports/{reportId}',
     '/claims/{claimId}',
     '/handovers/{claimId}',
     '/notifications/{notificationId}',
@@ -294,23 +295,23 @@ test('Dirty Dozen adversarial payloads all fail with PERMISSION_DENIED', () => {
       {
         uid: 'spoof-1',
         fullName: 'Spoofer',
-        collegeEmail: 'nitinrathore1230@gmail.com',
+        collegeEmail: 'nitin.gla_cs26@gla.ac.in',
         studentId: 'ADM-001',
         department: 'Admin',
         role: 'admin',
         createdAt: now,
         updatedAt: now,
       },
-      { authUid: 'spoof-1', emailVerified: false, authEmail: 'nitinrathore1230@gmail.com', requestTime: now }
+      { authUid: 'spoof-1', emailVerified: false, authEmail: 'nitin.gla_cs26@gla.ac.in', requestTime: now }
     ).allowed,
     false
   );
 
-  // 7. Cross-User PII isolation is verified in rules text (`isOwner(userId) || isStaffOrAdmin()`, never `isSignedIn()`)
+  // 7. Cross-User PII isolation is verified in rules text
   assert.doesNotMatch(activeRules, /allow read:\s*if\s*isSignedIn\(\);/);
   assert.doesNotMatch(activeRules, /allow list:\s*if\s*isSignedIn\(\);/);
 
-  // 8. Orphaned Claim
+  // 8. Orphaned Claim & Orphaned Report
   assert.equal(
     validatePayloadAgainstBlueprint(
       'ItemClaim',
@@ -322,6 +323,23 @@ test('Dirty Dozen adversarial payloads all fail with PERMISSION_DENIED', () => {
         claimantStudentId: 'STU-001',
         privateProof: 'Has a small gold sticker inside the cover.',
         status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      },
+      { authUid: 'stu-1', emailVerified: true, parentExists: false, requestTime: now }
+    ).allowed,
+    false
+  );
+  assert.equal(
+    validatePayloadAgainstBlueprint(
+      'ItemIssueReport',
+      {
+        itemId: 'missing-item',
+        itemType: 'lost',
+        reporterId: 'stu-1',
+        reason: 'Duplicate listing',
+        details: 'Reported twice in error.',
+        status: 'open',
         createdAt: now,
         updatedAt: now,
       },

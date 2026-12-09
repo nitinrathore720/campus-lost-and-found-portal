@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { Bot, Send, Sparkles, X, ArrowRight, Wand2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { aiService, DescribeSuggestion } from '../../services/aiService';
-import { isDemoMode } from '../../services/config';
 import { PublicItem } from '../../types/models';
 import { ItemTypeBadge } from '../ui/StatusBadge';
 
@@ -24,14 +23,11 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({ open, 
   const [mode, setMode] = useState<'match' | 'describe'>('match');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const isDemo = isDemoMode();
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: isDemo
-        ? 'Hi! I am the Campus Lost & Found Assistant (Mock Demo Mode). Ask me to search portal records, improve an item description, or explain how verified claims work.'
-        : 'Hi! I am the Campus Lost & Found Assistant. Ask me to search live portal database records for a lost item, improve an item description, or explain how verified claims work.',
+      text: 'Hi! I am the Campus Lost & Found Assistant. Ask me to search live Firestore records for a lost item, improve an item description, or explain how verified claims work.',
     },
   ]);
 
@@ -104,9 +100,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({ open, 
                   Campus AI Assistant
                 </h2>
                 <p className="text-[11px] text-slate-300">
-                  {isDemo
-                    ? 'Demo Mock Adapter · Searches Real Records Only'
-                    : 'Grounded in Portal Records · Privacy Protected'}
+                  Grounded in Live Firestore Records · Privacy Protected
                 </p>
               </div>
             </div>

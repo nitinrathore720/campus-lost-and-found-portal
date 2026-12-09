@@ -36,7 +36,7 @@ async function startServer() {
 
   app.listen(serverEnv.port, '0.0.0.0', () => {
     console.log(
-      `[CampusPortal] Server listening on http://0.0.0.0:${serverEnv.port} (mode=${serverEnv.hasSupabaseConfig ? 'supabase' : 'local_preview'}, env=${serverEnv.nodeEnv})`
+      `[CampusPortal] Server listening on http://0.0.0.0:${serverEnv.port} (backend=firebase, env=${serverEnv.nodeEnv})`
     );
   });
 }

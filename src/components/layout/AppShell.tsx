@@ -33,7 +33,7 @@ interface AppShellProps {
 }
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
-  const { user, isDemo, logout, loginWithProvider } = useAuth();
+  const { user, authReady, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -54,18 +54,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   }, [location.pathname, location.search]);
 
   useEffect(() => {
-    if (!user && !isDemo) {
+    if (!authReady || !user) {
       setNotifications([]);
       return;
     }
-    let active = true;
-    notificationService.listNotifications().then((list) => {
-      if (active) setNotifications(list);
+    const unsubscribe = notificationService.subscribeNotifications(user.id, (list) => {
+      setNotifications(list);
     });
-    return () => {
-      active = false;
-    };
-  }, [location.pathname, user?.id, isDemo, user]);
+    return () => unsubscribe();
+  }, [authReady, user]);
 
   useEffect(() => {
     const handler = () => setAiOpen(true);
@@ -84,11 +81,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const handleLogout = async () => {
     await logout();
     navigate('/auth');
-  };
-
-  const handleSwitchDemoRole = async (role: 'student' | 'staff' | 'admin') => {
-    await loginWithProvider('college', role);
-    setProfileOpen(false);
   };
 
   const navItems = [
@@ -336,15 +328,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </div>
 
             <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-              {isDemo && (
-                <span
-                  className="hidden md:inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-[#E2C792]/12 text-[#E2C792] border border-[#E2C792]/25 whitespace-nowrap"
-                  title="Data is stored locally in your browser for demonstration"
-                >
-                  Demo Mode
-                </span>
-              )}
-
               {/* Notification Bell */}
               <div className="relative">
                 <button
@@ -497,30 +480,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                             </Link>
                           )}
                         </div>
-
-                        {isDemo && (
-                          <div className="px-3 py-2 border-t border-white/8">
-                            <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
-                              Switch Demo Role
-                            </div>
-                            <div className="grid grid-cols-3 gap-1">
-                              {(['student', 'staff', 'admin'] as const).map((role) => (
-                                <button
-                                  key={role}
-                                  type="button"
-                                  onClick={() => handleSwitchDemoRole(role)}
-                                  className={`px-2 py-1 rounded-md text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                                    user?.role === role
-                                      ? 'bg-indigo-600 text-white border border-[#E2C792]/30'
-                                      : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                                  }`}
-                                >
-                                  {role}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
 
                         <div className="pt-1 border-t border-white/8">
                           <button

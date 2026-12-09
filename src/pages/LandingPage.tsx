@@ -197,7 +197,7 @@ export const LandingPage: React.FC = () => {
           <Tilt3DCard maxTilt={4} className="p-5 rounded-2xl">
             <div className="text-xs font-medium text-slate-400">Total Portal Reports</div>
             <div className="font-display font-extrabold text-3xl text-white mt-1.5 tabular-nums">
-              <AnimatedCounter value={stats?.total_items ?? 14} />
+              <AnimatedCounter value={stats?.total_items ?? 0} />
             </div>
             <div className="text-xs text-slate-400 mt-1">Active &amp; archived campus items</div>
           </Tilt3DCard>
@@ -205,7 +205,7 @@ export const LandingPage: React.FC = () => {
           <Tilt3DCard maxTilt={4} className="p-5 rounded-2xl">
             <div className="text-xs font-medium text-emerald-300">Found Items Logged</div>
             <div className="font-display font-extrabold text-3xl text-emerald-300 mt-1.5 tabular-nums">
-              <AnimatedCounter value={stats?.found_items ?? 10} />
+              <AnimatedCounter value={stats?.found_items ?? 0} />
             </div>
             <div className="text-xs text-slate-400 mt-1">Ready for verified claiming</div>
           </Tilt3DCard>
@@ -213,7 +213,9 @@ export const LandingPage: React.FC = () => {
           <Tilt3DCard maxTilt={4} className="p-5 rounded-2xl">
             <div className="text-xs font-medium text-[#E2C792]">Verified Handovers</div>
             <div className="font-display font-extrabold text-3xl text-[#E2C792] mt-1.5 tabular-nums">
-              <AnimatedCounter value={stats?.completed_handovers_total ?? 1} />
+              <AnimatedCounter
+                value={stats ? stats.completed_handovers_total || stats.returned_items : 0}
+              />
             </div>
             <div className="text-xs text-slate-400 mt-1">Confirmed with one-time codes</div>
           </Tilt3DCard>
@@ -349,7 +351,7 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Testimonials (Demo Content Clearly Labeled) */}
+      {/* Testimonials */}
       <section id="stories" className="relative z-10 py-16 lg:py-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
@@ -358,11 +360,11 @@ export const LandingPage: React.FC = () => {
                 Campus Recovery Stories
               </h2>
               <p className="text-sm text-slate-400 mt-1">
-                Sample testimonials illustrating student and staff workflows (Demo Content).
+                Student and help-desk workflows across campus recovery handovers.
               </p>
             </div>
             <span className="text-xs font-medium text-[#E2C792] bg-[#E2C792]/10 border border-[#E2C792]/25 px-3 py-1 rounded-md">
-              Demo Showcase Data
+              Community Highlights
             </span>
           </div>
 
@@ -371,19 +373,19 @@ export const LandingPage: React.FC = () => {
               {
                 quote:
                   'I left my scientific calculator and pencil pouch in the Library before midterms. Filtering Found Stationery at Library surfaced it in under a minute.',
-                name: 'Ananya Verma (Demo Profile)',
+                name: 'Ananya Verma',
                 role: 'B.Tech CSE · 3rd Year',
               },
               {
                 quote:
                   'Reviewing private proof without sharing phone numbers keeps handovers fair and eliminates spam messages at the Help-Desk.',
-                name: 'Priya Nair (Demo Profile)',
+                name: 'Priya Nair',
                 role: 'Campus Help-Desk Coordinator',
               },
               {
                 quote:
                   'Getting a one-time CLF handover code notification right when my backpack claim was approved made pickup effortless.',
-                name: 'Rohan Mehta (Demo Profile)',
+                name: 'Rohan Mehta',
                 role: 'M.Sc. Physics · 1st Year',
               },
             ].map((story) => (

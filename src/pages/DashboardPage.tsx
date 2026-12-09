@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
-import { firebasePortalService } from '../services/firebasePortalService';
 import { itemService } from '../services/itemService';
 import { DashboardStats, PublicItem } from '../types/models';
 import { CampusBackpackScene } from '../components/three/CampusBackpackScene';
@@ -33,7 +32,7 @@ import {
 import { formatRelativeTime } from '../utils/itemLogic';
 
 export const DashboardPage: React.FC = () => {
-  const { user, isFirebase } = useAuth();
+  const { user } = useAuth();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentItems, setRecentItems] = useState<PublicItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,7 +59,7 @@ export const DashboardPage: React.FC = () => {
   useEffect(() => {
     void loadDashboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, isFirebase]);
+  }, [user?.id]);
 
   const firstName = user?.full_name ? user.full_name.split(' ')[0] : 'Student';
   const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin';
@@ -236,7 +235,7 @@ export const DashboardPage: React.FC = () => {
                   database.
                 </p>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {isFirebase && (
+                  {isStaffOrAdmin && (
                     <PremiumButton
                       type="button"
                       variant="secondary"
@@ -245,7 +244,7 @@ export const DashboardPage: React.FC = () => {
                         setSeeding(true);
                         setError(null);
                         try {
-                          await firebasePortalService.seedInitialCampusItems();
+                          await itemService.seedInitialCampusItems();
                           await loadDashboard();
                         } catch (err) {
                           setError(

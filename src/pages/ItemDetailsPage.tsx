@@ -55,12 +55,13 @@ export const ItemDetailsPage: React.FC = () => {
 
   const [claimOpen, setClaimOpen] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
-  const [supportingFile, setSupportingFile] = useState<{ name: string; data: string } | null>(null);
+  const [supportingFile, setSupportingFile] = useState<{ name: string; file: File } | null>(null);
   const [claimSubmittedId, setClaimSubmittedId] = useState<string | null>(null);
 
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueReason, setIssueReason] = useState('Incorrect location tag');
   const [issueDetails, setIssueDetails] = useState('');
+  const [issueError, setIssueError] = useState<string | null>(null);
   const [issueSent, setIssueSent] = useState(false);
 
   const claimForm = useForm<ClaimFormValues>({
@@ -100,20 +101,21 @@ export const ItemDetailsPage: React.FC = () => {
   }, [id]);
 
   const handleSupportingFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setClaimError(null);
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 4 * 1024 * 1024) {
       setClaimError('Supporting proof file must be under 4 MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setSupportingFile({
-        name: file.name,
-        data: String(reader.result || ''),
-      });
-    };
-    reader.readAsDataURL(file);
+    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+      setClaimError('Supporting proof must be an image or PDF file.');
+      return;
+    }
+    setSupportingFile({
+      name: file.name,
+      file,
+    });
   };
 
   const onSubmitClaim = async (values: ClaimFormValues) => {
@@ -123,7 +125,7 @@ export const ItemDetailsPage: React.FC = () => {
       const created = await claimService.submitClaim(item.id, {
         private_proof: values.private_proof,
         supporting_file_name: supportingFile?.name,
-        supporting_file_data: supportingFile?.data,
+        supporting_file: supportingFile?.file,
       });
       setClaimSubmittedId(created.id);
       claimForm.reset();
@@ -136,9 +138,14 @@ export const ItemDetailsPage: React.FC = () => {
   const handleSubmitIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!item || !issueDetails.trim()) return;
-    await itemService.reportIssue(item.id, issueReason, issueDetails);
-    setIssueSent(true);
-    setIssueDetails('');
+    setIssueError(null);
+    try {
+      await itemService.reportIssue(item.id, issueReason, issueDetails);
+      setIssueSent(true);
+      setIssueDetails('');
+    } catch (err) {
+      setIssueError(err instanceof Error ? err.message : 'Unable to submit report.');
+    }
   };
 
   return (
@@ -308,7 +315,12 @@ export const ItemDetailsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      if (!user) {
+                        navigate('/auth');
+                        return;
+                      }
                       setIssueSent(false);
+                      setIssueError(null);
                       setIssueOpen(true);
                     }}
                     className="btn-futuristic-secondary py-3 px-4 rounded-xl text-xs font-semibold text-slate-300 hover:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -579,6 +591,11 @@ export const ItemDetailsPage: React.FC = () => {
                 </div>
               ) : (
                 <form onSubmit={handleSubmitIssue} className="space-y-3">
+                  {issueError && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200">
+                      {issueError}
+                    </div>
+                  )}
                   <div>
                     <label
                       htmlFor="issue-reason"

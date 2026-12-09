@@ -1,20 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../firebase';
-import { User } from '../types/models';
-import { authService, LoginPayload, RegisterPayload } from '../services/authService';
-import { isDemoMode } from '../services/config';
-import { firebasePortalService } from '../services/firebasePortalService';
+import { AuthSession, User } from '../types/models';
+import {
+  authService,
+  LoginPayload,
+  ProfileUpdatePayload,
+  RegisterPayload,
+} from '../services/authService';
 
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
   authReady: boolean;
-  isDemo: boolean;
-  isFirebase: boolean;
-  login: (payload: LoginPayload) => Promise<User>;
-  register: (payload: RegisterPayload) => Promise<User>;
-  loginWithProvider: (provider: 'google' | 'college', role?: 'student' | 'staff' | 'admin') => Promise<User>;
+  pendingVerificationEmail: string | null;
+  login: (payload: LoginPayload) => Promise<AuthSession>;
+  register: (payload: RegisterPayload) => Promise<AuthSession>;
+  loginWithProvider: (provider: 'google' | 'college') => Promise<AuthSession>;
+  resendVerification: () => Promise<void>;
+  checkVerification: () => Promise<User | null>;
+  updateProfile: (payload: ProfileUpdatePayload) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -25,35 +30,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
-  const [isFirebase, setIsFirebase] = useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
 
   const refreshUser = useCallback(async () => {
     try {
+      const fbUser = auth.currentUser;
+      if (fbUser && !fbUser.emailVerified) {
+        setPendingVerificationEmail(fbUser.email || null);
+        setUser(null);
+        return;
+      }
       const current = await authService.me();
       setUser(current);
-      setIsFirebase(firebasePortalService.isFirebaseSignedIn());
+      setPendingVerificationEmail(null);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (isDemoMode()) {
-      setAuthReady(true);
-      void refreshUser();
-      return;
-    }
-
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       try {
-        if (fbUser) {
-          const profile = await firebasePortalService.ensureCurrentUserProfile();
-          setUser(profile);
-          setIsFirebase(true);
+        if (!fbUser) {
+          setUser(null);
+          setPendingVerificationEmail(null);
+        } else if (!fbUser.emailVerified) {
+          setUser(null);
+          setPendingVerificationEmail(fbUser.email || null);
         } else {
-          setIsFirebase(false);
-          const current = await authService.me();
-          setUser(current);
+          const profile = await authService.me();
+          setUser(profile);
+          setPendingVerificationEmail(null);
         }
       } catch (err) {
         console.error('Auth state hydration error:', err);
@@ -65,36 +72,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => unsubscribe();
-  }, [refreshUser]);
+  }, []);
 
   const login = useCallback(async (payload: LoginPayload) => {
     const session = await authService.login(payload);
-    setUser(session.user);
-    setIsFirebase(false);
-    return session.user;
+    if (!session.email_verified || !session.user) {
+      setUser(null);
+      setPendingVerificationEmail(session.pending_email || payload.college_email);
+    } else {
+      setPendingVerificationEmail(null);
+      setUser(session.user);
+    }
+    return session;
   }, []);
 
   const register = useCallback(async (payload: RegisterPayload) => {
     const session = await authService.register(payload);
-    setUser(session.user);
-    setIsFirebase(false);
-    return session.user;
+    if (!session.email_verified || !session.user) {
+      setUser(null);
+      setPendingVerificationEmail(session.pending_email || payload.college_email);
+    } else {
+      setPendingVerificationEmail(null);
+      setUser(session.user);
+    }
+    return session;
   }, []);
 
-  const loginWithProvider = useCallback(
-    async (provider: 'google' | 'college', role: 'student' | 'staff' | 'admin' = 'student') => {
-      const session = await authService.loginWithDemoProvider(provider, role);
-      setUser(session.user);
-      setIsFirebase(firebasePortalService.isFirebaseSignedIn());
-      return session.user;
-    },
-    []
-  );
+  const loginWithProvider = useCallback(async (_provider: 'google' | 'college') => {
+    const session = await authService.loginWithGoogle();
+    setPendingVerificationEmail(null);
+    setUser(session.user);
+    return session;
+  }, []);
+
+  const resendVerification = useCallback(async () => {
+    await authService.resendVerification();
+  }, []);
+
+  const checkVerification = useCallback(async () => {
+    const verifiedUser = await authService.reloadAndVerify();
+    if (verifiedUser) {
+      setPendingVerificationEmail(null);
+      setUser(verifiedUser);
+    }
+    return verifiedUser;
+  }, []);
+
+  const updateProfile = useCallback(async (payload: ProfileUpdatePayload) => {
+    const updated = await authService.updateProfile(payload);
+    setUser(updated);
+    return updated;
+  }, []);
 
   const logout = useCallback(async () => {
     await authService.logout();
     setUser(null);
-    setIsFirebase(false);
+    setPendingVerificationEmail(null);
   }, []);
 
   return (
@@ -103,11 +136,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         loading,
         authReady,
-        isDemo: isDemoMode(),
-        isFirebase,
+        pendingVerificationEmail,
         login,
         register,
         loginWithProvider,
+        resendVerification,
+        checkVerification,
+        updateProfile,
         logout,
         refreshUser,
       }}

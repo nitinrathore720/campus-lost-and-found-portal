@@ -1,7 +1,5 @@
 import { Router } from 'express';
-import { optionalAuth, requireAuth } from '../middleware/auth';
 import { aiRateLimiter } from '../middleware/security';
-import { getRepository } from '../repositories';
 import {
   findGroundedMatchesWithAi,
   generateItemDescriptionSuggestion,
@@ -11,7 +9,7 @@ import { aiDescribeSchema, aiMatchSchema } from '../utils/validation';
 
 const router = Router();
 
-router.post('/describe', requireAuth, aiRateLimiter, async (req, res, next) => {
+router.post('/describe', aiRateLimiter, async (req, res, next) => {
   try {
     const parsed = aiDescribeSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -25,16 +23,14 @@ router.post('/describe', requireAuth, aiRateLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/match', optionalAuth, aiRateLimiter, async (req, res, next) => {
+router.post('/match', aiRateLimiter, async (req, res, next) => {
   try {
     const parsed = aiMatchSchema.safeParse(req.body);
     if (!parsed.success) {
       throw new AppError(400, 'VALIDATION_ERROR', parsed.error.issues[0]?.message || 'Invalid AI search query.');
     }
 
-    const repo = getRepository();
-    const allItems = await repo.listPublicItems({});
-    const result = await findGroundedMatchesWithAi(parsed.data.query, allItems);
+    const result = await findGroundedMatchesWithAi(parsed.data.query, parsed.data.items);
     sendSuccess(res, result, 'AI match response generated.');
   } catch (err) {
     next(err);

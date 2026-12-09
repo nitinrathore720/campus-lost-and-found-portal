@@ -1,13 +1,23 @@
-import { signInWithPopup, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  updateProfile,
+} from 'firebase/auth';
 import {
   collection,
-  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
-  orderBy,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -15,8 +25,17 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  storage,
+} from '../firebase';
 import {
   ActivityLog,
   AuthSession,
@@ -24,6 +43,7 @@ import {
   ClaimWithItem,
   DashboardStats,
   IssueReport,
+  ITEM_CATEGORIES,
   ItemFilterParams,
   ItemStatus,
   ItemType,
@@ -34,11 +54,20 @@ import {
   User,
   UserRole,
 } from '../types/models';
-import { filterAndSortItems, findSimilarItems, generateHandoverCode } from '../utils/itemLogic';
-import type { CreateClaimPayload, ClaimDecisionPayload } from './claimService';
+import {
+  filterAndSortItems,
+  findSimilarItems,
+  generateHandoverCode,
+  validateImageFile,
+} from '../utils/itemLogic';
+import type { ClaimDecisionPayload, CreateClaimPayload } from './claimService';
 import type { CreateItemPayload, UpdateItemPayload } from './itemService';
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'nitinrathore1230@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
+  'nitin.gla_cs26@gla.ac.in',
+  'nitinrathore1230@gmail.com',
+]);
+
 const ALL_ITEM_STATUSES: ItemStatus[] = ['active', 'matched', 'claimed', 'returned', 'closed'];
 
 const DEFAULT_PREFS: NotificationPreferences = {
@@ -48,8 +77,41 @@ const DEFAULT_PREFS: NotificationPreferences = {
   email_digest: false,
 };
 
+interface PendingProfileDraft {
+  fullName: string;
+  studentId: string;
+  department: string;
+}
+
+function getPendingDraftKey(uid: string): string {
+  return `clf_pending_profile_${uid}`;
+}
+
+function savePendingDraft(uid: string, draft: PendingProfileDraft): void {
+  try {
+    sessionStorage.setItem(getPendingDraftKey(uid), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function consumePendingDraft(uid: string): PendingProfileDraft | null {
+  try {
+    const raw = sessionStorage.getItem(getPendingDraftKey(uid));
+    if (!raw) return null;
+    sessionStorage.removeItem(getPendingDraftKey(uid));
+    return JSON.parse(raw) as PendingProfileDraft;
+  } catch {
+    return null;
+  }
+}
+
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+}
+
+function sanitizeFileName(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || 'upload';
 }
 
 function clampString(raw: string, minLen: number, maxLen: number, fallback: string): string {
@@ -60,7 +122,12 @@ function clampString(raw: string, minLen: number, maxLen: number, fallback: stri
 function toIsoString(ts: unknown): string {
   if (ts instanceof Timestamp) return ts.toDate().toISOString();
   if (typeof ts === 'string') return ts;
-  if (ts && typeof ts === 'object' && 'toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
+  if (
+    ts &&
+    typeof ts === 'object' &&
+    'toDate' in ts &&
+    typeof (ts as { toDate: () => Date }).toDate === 'function'
+  ) {
     return (ts as { toDate: () => Date }).toDate().toISOString();
   }
   return new Date().toISOString();
@@ -74,7 +141,40 @@ async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
-function buildCampusItemFromDoc(docId: string, data: Record<string, unknown>): PublicItem {
+function mapFirebaseAuthError(err: unknown): Error {
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = String((err as { code: string }).code);
+    switch (code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return new Error('Invalid college email or password.');
+      case 'auth/email-already-in-use':
+        return new Error('An account with this college email already exists. Try signing in.');
+      case 'auth/weak-password':
+        return new Error('Password must be at least 6 characters.');
+      case 'auth/too-many-requests':
+        return new Error('Too many attempts. Please wait a few minutes and try again.');
+      case 'auth/popup-closed-by-user':
+        return new Error('Sign-in popup was closed before completing.');
+      case 'auth/operation-not-allowed':
+        return new Error(
+          'Email/Password sign-in is not enabled in Firebase Console yet. Enable it under Authentication -> Sign-in method, or use Continue with Google.'
+        );
+      case 'auth/requires-recent-login':
+        return new Error('Please sign out and sign in again before changing your password.');
+      default:
+        break;
+    }
+  }
+  return err instanceof Error ? err : new Error('Authentication failed.');
+}
+
+function buildCampusItemFromDoc(
+  docId: string,
+  data: Record<string, unknown>,
+  fallbackType: ItemType
+): PublicItem {
   const createdAt = toIsoString(data.createdAt);
   const updatedAt = toIsoString(data.updatedAt);
   const photoUrls = Array.isArray(data.photoUrls)
@@ -84,7 +184,7 @@ function buildCampusItemFromDoc(docId: string, data: Record<string, unknown>): P
   return {
     id: docId,
     reporter_id: String(data.reporterId || ''),
-    type: (data.type === 'lost' ? 'lost' : 'found') as ItemType,
+    type: (data.type === 'lost' || data.type === 'found' ? data.type : fallbackType) as ItemType,
     category: String(data.category || 'Other'),
     title: String(data.title || 'Untitled Item'),
     location: String(data.location || 'Library'),
@@ -116,6 +216,7 @@ function buildClaimFromDoc(
     claimant_id: String(data.claimantId || ''),
     private_proof: String(data.privateProof || ''),
     supporting_file_name: typeof data.supportingFileName === 'string' ? data.supportingFileName : undefined,
+    supporting_file_url: typeof data.supportingFileUrl === 'string' ? data.supportingFileUrl : undefined,
     status: (data.status as ClaimStatus) || 'pending',
     handover_code: typeof data.handoverCode === 'string' ? data.handoverCode : undefined,
     reviewer_note: typeof data.reviewerNote === 'string' ? data.reviewerNote : undefined,
@@ -134,7 +235,7 @@ function buildClaimFromDoc(
 
 function getSafeItemPhotoUrls(rawUrls: string[], category: string): string[] {
   const safeUrls = rawUrls
-    .filter((u) => typeof u === 'string' && u.length > 0 && u.length <= 512 && !u.startsWith('data:'))
+    .filter((u) => typeof u === 'string' && u.length > 0 && u.length <= 1024 && !u.startsWith('data:'))
     .slice(0, 4);
   if (safeUrls.length > 0) return safeUrls;
 
@@ -147,6 +248,10 @@ function getSafeItemPhotoUrls(rawUrls: string[], category: string): string[] {
   return ['/src/assets/images/item_water_bottle_1796795757548.jpg'];
 }
 
+function collectionForItemType(type: ItemType): 'lost_items' | 'found_items' {
+  return type === 'lost' ? 'lost_items' : 'found_items';
+}
+
 const profileSyncInFlight = new Map<string, Promise<User | null>>();
 
 export const firebasePortalService = {
@@ -154,8 +259,12 @@ export const firebasePortalService = {
     return Boolean(auth.currentUser);
   },
 
+  isCurrentUserVerified(): boolean {
+    return Boolean(auth.currentUser?.emailVerified);
+  },
+
   async resolveEffectiveRole(uid: string, email: string | null, emailVerified: boolean): Promise<UserRole> {
-    if (emailVerified && email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+    if (emailVerified && email && BOOTSTRAPPED_ADMIN_EMAILS.has(email.toLowerCase())) {
       return 'admin';
     }
     try {
@@ -175,9 +284,14 @@ export const firebasePortalService = {
 
   async ensureCurrentUserProfile(): Promise<User | null> {
     const fbUser = auth.currentUser;
-    if (!fbUser) return null;
+    if (!fbUser || !fbUser.emailVerified || !fbUser.email) {
+      return null;
+    }
 
     const uid = sanitizeId(fbUser.uid);
+    const userEmail = fbUser.email;
+    const isVerified = Boolean(fbUser.emailVerified);
+    const displayName = fbUser.displayName;
     const existingPromise = profileSyncInFlight.get(uid);
     if (existingPromise) {
       return existingPromise;
@@ -194,38 +308,51 @@ export const firebasePortalService = {
         handleFirestoreError(error, OperationType.GET, userPath);
       }
 
-      const effectiveRole = await this.resolveEffectiveRole(
-        uid,
-        fbUser.email,
-        Boolean(fbUser.emailVerified)
-      );
+      const effectiveRole = await this.resolveEffectiveRole(uid, userEmail, isVerified);
 
       if (snap.exists()) {
         const d = snap.data();
         return {
           id: uid,
-          full_name: String(d.fullName || fbUser.displayName || 'Campus Member'),
-          college_email: String(d.collegeEmail || fbUser.email || ''),
+          full_name: String(d.fullName || displayName || 'Campus Member'),
+          college_email: String(d.collegeEmail || userEmail || ''),
           student_id: String(d.studentId || `STU-${uid.slice(0, 6).toUpperCase()}`),
           department: String(d.department || 'Campus Community'),
           role: effectiveRole === 'admin' ? 'admin' : ((d.role as UserRole) || effectiveRole),
         };
       }
 
-      if (!fbUser.emailVerified || !fbUser.email) {
-        throw new Error('A verified Google email address is required to access the Campus Portal.');
-      }
-
-      const assignedRole: UserRole =
-        fbUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL ? 'admin' : 'student';
-      const studentId = `STU-${uid.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAMPUS1'}`;
-      const fullName = clampString(fbUser.displayName || fbUser.email.split('@')[0], 2, 80, 'Campus Member');
-      const department = assignedRole === 'admin' ? 'Campus Help-Desk Administration' : 'Computer Science & Engineering';
+      const draft = consumePendingDraft(uid);
+      const assignedRole: UserRole = BOOTSTRAPPED_ADMIN_EMAILS.has(userEmail.toLowerCase())
+        ? 'admin'
+        : 'student';
+      const studentId = clampString(
+        (
+          draft?.studentId ||
+          `STU-${uid.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAMPUS1'}`
+        ).replace(/[^A-Za-z0-9\-_]/g, ''),
+        3,
+        32,
+        `STU-${uid.slice(0, 6).toUpperCase()}`
+      );
+      const fullName = clampString(
+        draft?.fullName || displayName || userEmail.split('@')[0],
+        2,
+        80,
+        'Campus Member'
+      );
+      const department = clampString(
+        draft?.department ||
+          (assignedRole === 'admin' ? 'Campus Help-Desk Administration' : 'Computer Science & Engineering'),
+        2,
+        80,
+        'Campus Community'
+      );
 
       const payload = {
         uid,
         fullName,
-        collegeEmail: fbUser.email.slice(0, 160),
+        collegeEmail: userEmail.slice(0, 160),
         studentId,
         department,
         role: assignedRole,
@@ -236,7 +363,6 @@ export const firebasePortalService = {
       try {
         await setDoc(userDocRef, payload);
       } catch (error) {
-        // Re-check once in case another tab created the profile concurrently
         try {
           const retrySnap = await getDoc(userDocRef);
           if (retrySnap.exists()) {
@@ -244,14 +370,14 @@ export const firebasePortalService = {
             return {
               id: uid,
               full_name: String(d.fullName || fullName),
-              college_email: String(d.collegeEmail || fbUser.email),
+              college_email: String(d.collegeEmail || userEmail),
               student_id: String(d.studentId || studentId),
               department: String(d.department || department),
               role: effectiveRole === 'admin' ? 'admin' : ((d.role as UserRole) || assignedRole),
             };
           }
         } catch {
-          // Fall through to structured Firestore error handler
+          // Fall through to structured error handler
         }
         handleFirestoreError(error, OperationType.CREATE, userPath);
       }
@@ -259,7 +385,7 @@ export const firebasePortalService = {
       return {
         id: uid,
         full_name: fullName,
-        college_email: fbUser.email,
+        college_email: userEmail,
         student_id: studentId,
         department,
         role: assignedRole,
@@ -274,70 +400,349 @@ export const firebasePortalService = {
     }
   },
 
-  async signInWithGoogle(): Promise<AuthSession> {
-    const credential = await signInWithPopup(auth, googleProvider);
-    const user = await this.ensureCurrentUserProfile();
-    if (!user) {
-      throw new Error('Failed to initialize campus profile after Google Sign-In.');
+  async registerWithEmail(payload: {
+    full_name: string;
+    college_email: string;
+    student_id: string;
+    department: string;
+    password: string;
+  }): Promise<AuthSession> {
+    try {
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        payload.college_email.trim(),
+        payload.password
+      );
+      await updateProfile(cred.user, {
+        displayName: payload.full_name.trim().slice(0, 80),
+      });
+      savePendingDraft(cred.user.uid, {
+        fullName: payload.full_name.trim(),
+        studentId: payload.student_id.trim().toUpperCase(),
+        department: payload.department.trim(),
+      });
+      await sendEmailVerification(cred.user);
+      const token = await cred.user.getIdToken();
+      return {
+        user: null,
+        token,
+        email_verified: false,
+        pending_email: cred.user.email || payload.college_email.trim(),
+      };
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
     }
-    const token = await credential.user.getIdToken();
-    return {
-      user,
-      token,
-      is_demo: false,
-    };
+  },
+
+  async loginWithEmail(collegeEmail: string, password: string): Promise<AuthSession> {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, collegeEmail.trim(), password);
+      if (!cred.user.emailVerified) {
+        const token = await cred.user.getIdToken();
+        return {
+          user: null,
+          token,
+          email_verified: false,
+          pending_email: cred.user.email || collegeEmail.trim(),
+        };
+      }
+      const user = await this.ensureCurrentUserProfile();
+      const token = await cred.user.getIdToken();
+      return {
+        user,
+        token,
+        email_verified: true,
+      };
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
+    }
+  },
+
+  async signInWithGoogle(): Promise<AuthSession> {
+    try {
+      const credential = await signInWithPopup(auth, googleProvider);
+      const user = await this.ensureCurrentUserProfile();
+      if (!user) {
+        throw new Error('A verified Google email address is required to access the Campus Portal.');
+      }
+      const token = await credential.user.getIdToken();
+      return {
+        user,
+        token,
+        email_verified: true,
+      };
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
+    }
+  },
+
+  async resendVerificationEmail(): Promise<void> {
+    if (!auth.currentUser) {
+      throw new Error('No active session found. Please sign in first.');
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
+    }
+  },
+
+  async reloadAndVerifyUser(): Promise<User | null> {
+    if (!auth.currentUser) return null;
+    await auth.currentUser.reload();
+    if (!auth.currentUser.emailVerified) {
+      throw new Error('Your email is not verified yet. Please click the verification link in your inbox first.');
+    }
+    return this.ensureCurrentUserProfile();
+  },
+
+  async sendPasswordReset(email: string): Promise<void> {
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
+    }
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const fbUser = auth.currentUser;
+    if (!fbUser || !fbUser.email) {
+      throw new Error('Please sign in again before updating your password.');
+    }
+    const usesPassword = fbUser.providerData.some((p) => p.providerId === 'password');
+    if (!usesPassword) {
+      throw new Error('Google Sign-In accounts manage passwords directly through Google Account Security.');
+    }
+    try {
+      const credential = EmailAuthProvider.credential(fbUser.email, currentPassword);
+      await reauthenticateWithCredential(fbUser, credential);
+      await updatePassword(fbUser, newPassword);
+    } catch (err) {
+      throw mapFirebaseAuthError(err);
+    }
+  },
+
+  async updateCurrentUserProfile(updates: {
+    full_name: string;
+    student_id: string;
+    department: string;
+  }): Promise<User> {
+    const fbUser = auth.currentUser;
+    const current = await this.ensureCurrentUserProfile();
+    if (!fbUser || !current) {
+      throw new Error('Verified sign-in required to update profile.');
+    }
+    const userPath = `users/${current.id}`;
+    const fullName = clampString(updates.full_name, 2, 80, current.full_name);
+    const studentId = clampString(
+      updates.student_id.trim().toUpperCase().replace(/[^A-Za-z0-9\-_]/g, ''),
+      3,
+      32,
+      current.student_id
+    );
+    const department = clampString(updates.department, 2, 80, current.department);
+
+    try {
+      await updateDoc(doc(db, 'users', current.id), {
+        fullName,
+        studentId,
+        department,
+        updatedAt: serverTimestamp(),
+      });
+      await updateProfile(fbUser, { displayName: fullName });
+      return {
+        ...current,
+        full_name: fullName,
+        student_id: studentId,
+        department,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
   },
 
   async signOut(): Promise<void> {
     await signOut(auth);
   },
 
-  async listItems(filters: ItemFilterParams = {}): Promise<PublicItem[]> {
-    const itemsPath = 'items';
-    try {
-      const q = query(
-        collection(db, itemsPath),
-        where('status', 'in', ALL_ITEM_STATUSES),
-        limit(50)
-      );
-      const snapshot = await getDocs(q);
-      const items = snapshot.docs.map((d) => buildCampusItemFromDoc(d.id, d.data()));
-      return filterAndSortItems(items, filters);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, itemsPath);
+  async uploadItemImages(uid: string, itemId: string, files: File[]): Promise<string[]> {
+    if (files.length === 0) return [];
+    const safeUid = sanitizeId(uid);
+    const safeItemId = sanitizeId(itemId);
+    const urls: string[] = [];
+
+    for (let i = 0; i < Math.min(files.length, 4); i++) {
+      const file = files[i];
+      const check = validateImageFile({ name: file.name, type: file.type, size: file.size });
+      if (!check.valid) {
+        throw new Error(check.error || 'Invalid image file.');
+      }
+      const objectPath = `items/${safeUid}/${safeItemId}/${Date.now()}-${i}-${sanitizeFileName(file.name)}`;
+      try {
+        const storageRef = ref(storage, objectPath);
+        await uploadBytes(storageRef, file, {
+          contentType: file.type === 'image/jpg' ? 'image/jpeg' : file.type,
+        });
+        const downloadUrl = await getDownloadURL(storageRef);
+        urls.push(downloadUrl);
+      } catch (err) {
+        const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: string }).code) : '';
+        if (code.includes('unauthorized') || code.includes('unknown') || code.includes('bucket')) {
+          throw new Error(
+            'Firebase Storage upload failed. Ensure Firebase Storage is enabled and storage.rules are deployed in the Firebase Console.'
+          );
+        }
+        throw err instanceof Error ? err : new Error('Failed to upload item image to Firebase Storage.');
+      }
     }
+    return urls;
+  },
+
+  async uploadClaimSupportingFile(
+    uid: string,
+    claimId: string,
+    file: File
+  ): Promise<{ name: string; url: string }> {
+    if (file.size <= 0 || file.size > 4 * 1024 * 1024) {
+      throw new Error('Supporting file must be under 4 MB.');
+    }
+    const allowed =
+      file.type.startsWith('image/') || file.type === 'application/pdf';
+    if (!allowed) {
+      throw new Error('Supporting proof must be an image or PDF file.');
+    }
+
+    const safeUid = sanitizeId(uid);
+    const safeClaimId = sanitizeId(claimId);
+    const objectPath = `claims/${safeUid}/${safeClaimId}/${Date.now()}-${sanitizeFileName(file.name)}`;
+    try {
+      const storageRef = ref(storage, objectPath);
+      await uploadBytes(storageRef, file, {
+        contentType: file.type || 'application/octet-stream',
+      });
+      const url = await getDownloadURL(storageRef);
+      return { name: file.name.slice(0, 120), url };
+    } catch (err) {
+      const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: string }).code) : '';
+      if (code.includes('unauthorized') || code.includes('unknown') || code.includes('bucket')) {
+        throw new Error(
+          'Firebase Storage upload failed. Ensure Firebase Storage is enabled and storage.rules are deployed in the Firebase Console.'
+        );
+      }
+      throw err instanceof Error ? err : new Error('Failed to upload supporting proof file.');
+    }
+  },
+
+  async listCategories(): Promise<string[]> {
+    const categoriesPath = 'categories';
+    try {
+      const q = query(collection(db, categoriesPath), where('active', '==', true), limit(30));
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        return [...ITEM_CATEGORIES];
+      }
+      return snap.docs
+        .map((d) => ({
+          name: String(d.data().name || ''),
+          sortOrder: Number(d.data().sortOrder ?? 99),
+        }))
+        .filter((c) => c.name.length > 0)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((c) => c.name);
+    } catch {
+      return [...ITEM_CATEGORIES];
+    }
+  },
+
+  async listItems(filters: ItemFilterParams = {}): Promise<PublicItem[]> {
+    const readLost = !filters.type || filters.type === 'all' || filters.type === 'lost';
+    const readFound = !filters.type || filters.type === 'all' || filters.type === 'found';
+
+    try {
+      const queries: Array<Promise<PublicItem[]>> = [];
+
+      if (readLost) {
+        queries.push(
+          getDocs(
+            query(collection(db, 'lost_items'), where('status', 'in', ALL_ITEM_STATUSES), limit(50))
+          ).then((snap) => snap.docs.map((d) => buildCampusItemFromDoc(d.id, d.data(), 'lost')))
+        );
+      }
+      if (readFound) {
+        queries.push(
+          getDocs(
+            query(collection(db, 'found_items'), where('status', 'in', ALL_ITEM_STATUSES), limit(50))
+          ).then((snap) => snap.docs.map((d) => buildCampusItemFromDoc(d.id, d.data(), 'found')))
+        );
+      }
+
+      const batches = await Promise.all(queries);
+      const merged = batches.flat();
+      return filterAndSortItems(merged, filters);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, readFound ? 'found_items' : 'lost_items');
+    }
+  },
+
+  async getItemLocation(id: string): Promise<{ col: 'lost_items' | 'found_items'; data: Record<string, unknown> } | null> {
+    const safeId = sanitizeId(id);
+    if (!safeId) return null;
+
+    const foundSnap = await getDoc(doc(db, 'found_items', safeId));
+    if (foundSnap.exists()) {
+      return { col: 'found_items', data: foundSnap.data() };
+    }
+    const lostSnap = await getDoc(doc(db, 'lost_items', safeId));
+    if (lostSnap.exists()) {
+      return { col: 'lost_items', data: lostSnap.data() };
+    }
+    return null;
   },
 
   async getItemById(id: string): Promise<PublicItem | null> {
     const safeId = sanitizeId(id);
     if (!safeId) return null;
-    const itemPath = `items/${safeId}`;
     try {
-      const snap = await getDoc(doc(db, 'items', safeId));
-      if (!snap.exists()) return null;
-      return buildCampusItemFromDoc(snap.id, snap.data());
+      const located = await this.getItemLocation(safeId);
+      if (!located) return null;
+      return buildCampusItemFromDoc(
+        safeId,
+        located.data,
+        located.col === 'lost_items' ? 'lost' : 'found'
+      );
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, itemPath);
+      handleFirestoreError(error, OperationType.GET, `found_items/${safeId}`);
     }
   },
 
-  async createItem(payload: CreateItemPayload, photoDataUrls: string[] = []): Promise<PublicItem> {
+  async createItem(payload: CreateItemPayload, photoFiles: File[] = []): Promise<PublicItem> {
     const profile = await this.ensureCurrentUserProfile();
-    if (!profile) throw new Error('Please sign in with Google to report an item.');
+    if (!profile) throw new Error('Please sign in with a verified email to report an item.');
 
+    const itemType: ItemType = payload.type === 'lost' ? 'lost' : 'found';
+    const targetCol = collectionForItemType(itemType);
     const itemId = `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const itemPath = `items/${itemId}`;
+    const itemPath = `${targetCol}/${itemId}`;
+
+    const uploadedUrls =
+      photoFiles.length > 0 ? await this.uploadItemImages(profile.id, itemId, photoFiles) : [];
+
     const safeCategory = clampString(payload.category, 2, 48, 'Other');
     const safeTitle = clampString(payload.title, 3, 120, 'Campus Item');
     const safeLocation = clampString(payload.location, 2, 80, 'Library');
     const safeDescription = clampString(payload.description, 10, 1200, 'Lost or found campus item.');
-    const reporterLabel = clampString(`Verified Campus Member · ${profile.department}`, 2, 100, 'Verified Campus Member');
-    const photoUrls = getSafeItemPhotoUrls(photoDataUrls, safeCategory);
+    const reporterLabel = clampString(
+      `Verified Campus Member · ${profile.department}`,
+      2,
+      100,
+      'Verified Campus Member'
+    );
+    const photoUrls = getSafeItemPhotoUrls(uploadedUrls, safeCategory);
 
     const docData: Record<string, unknown> = {
       reporterId: profile.id,
       reporterLabel,
-      type: payload.type === 'lost' ? 'lost' : 'found',
+      type: itemType,
       category: safeCategory,
       title: safeTitle,
       location: safeLocation,
@@ -356,33 +761,40 @@ export const firebasePortalService = {
     }
 
     try {
-      await setDoc(doc(db, 'items', itemId), docData);
+      await setDoc(doc(db, targetCol, itemId), docData);
 
-      // Log activity safely
       const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       await setDoc(doc(db, 'activity_logs', logId), {
         actorId: profile.id,
         actorName: clampString(profile.full_name, 2, 80, 'Campus Member'),
         actorRole: profile.role,
-        action: clampString(`Reported ${docData.type} item (${safeCategory})`, 2, 180, 'Reported item'),
+        action: clampString(`Reported ${itemType} item (${safeCategory})`, 2, 180, 'Reported item'),
         targetLabel: clampString(safeTitle, 1, 140, 'Campus Item'),
         createdAt: serverTimestamp(),
       });
 
-      // Notify on potential opposite-type match
       const existingItems = await this.listItems({});
-      const createdItem = buildCampusItemFromDoc(itemId, {
-        ...docData,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
+      const createdItem = buildCampusItemFromDoc(
+        itemId,
+        {
+          ...docData,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        itemType
+      );
       const matches = findSimilarItems(createdItem, existingItems, 2);
       if (matches.length > 0) {
         const notifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         await setDoc(doc(db, 'notifications', notifId), {
           userId: profile.id,
           type: 'matching_item_found' as NotificationType,
-          title: clampString(`Potential Match Detected (${matches[0].item.location})`, 2, 140, 'Potential Match'),
+          title: clampString(
+            `Potential Match Detected (${matches[0].item.location})`,
+            2,
+            140,
+            'Potential Match'
+          ),
           message: clampString(
             `Your ${createdItem.type} report "${createdItem.title}" closely matches "${matches[0].item.title}".`,
             2,
@@ -404,7 +816,10 @@ export const firebasePortalService = {
 
   async updateItem(id: string, payload: UpdateItemPayload): Promise<PublicItem> {
     const safeId = sanitizeId(id);
-    const itemPath = `items/${safeId}`;
+    const located = await this.getItemLocation(safeId);
+    if (!located) throw new Error('Item not found.');
+
+    const itemPath = `${located.col}/${safeId}`;
     try {
       const updates: Record<string, unknown> = {
         updatedAt: serverTimestamp(),
@@ -412,10 +827,12 @@ export const firebasePortalService = {
       if (payload.title !== undefined) updates.title = clampString(payload.title, 3, 120, 'Campus Item');
       if (payload.category !== undefined) updates.category = clampString(payload.category, 2, 48, 'Other');
       if (payload.location !== undefined) updates.location = clampString(payload.location, 2, 80, 'Library');
-      if (payload.description !== undefined) updates.description = clampString(payload.description, 10, 1200, 'Updated item description.');
+      if (payload.description !== undefined) {
+        updates.description = clampString(payload.description, 10, 1200, 'Updated item description.');
+      }
       if (payload.status !== undefined) updates.status = payload.status;
 
-      await updateDoc(doc(db, 'items', safeId), updates);
+      await updateDoc(doc(db, located.col, safeId), updates);
       const refreshed = await this.getItemById(safeId);
       if (!refreshed) throw new Error('Updated item not found.');
       return refreshed;
@@ -426,9 +843,11 @@ export const firebasePortalService = {
 
   async deleteItem(id: string): Promise<void> {
     const safeId = sanitizeId(id);
-    const itemPath = `items/${safeId}`;
+    const located = await this.getItemLocation(safeId);
+    if (!located) return;
+    const itemPath = `${located.col}/${safeId}`;
     try {
-      await deleteDoc(doc(db, 'items', safeId));
+      await deleteDoc(doc(db, located.col, safeId));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, itemPath);
     }
@@ -464,7 +883,7 @@ export const firebasePortalService = {
         limit(50)
       );
       const snap = await getDocs(q);
-      const items = await this.listItems({});
+      const items = await this.listItems({ type: 'found' });
       const itemMap = new Map(items.map((it) => [it.id, it]));
 
       return snap.docs
@@ -479,7 +898,7 @@ export const firebasePortalService = {
     const claimsPath = 'claims';
     try {
       const snap = await getDocs(query(collection(db, claimsPath), limit(50)));
-      const items = await this.listItems({});
+      const items = await this.listItems({ type: 'found' });
       const itemMap = new Map(items.map((it) => [it.id, it]));
 
       return snap.docs
@@ -507,7 +926,7 @@ export const firebasePortalService = {
 
   async submitClaim(itemId: string, payload: CreateClaimPayload): Promise<ClaimWithItem> {
     const profile = await this.ensureCurrentUserProfile();
-    if (!profile) throw new Error('Please sign in with Google to submit a claim.');
+    if (!profile) throw new Error('Please sign in with a verified email to submit a claim.');
 
     const safeItemId = sanitizeId(itemId);
     const existingClaims = await this.getMyClaims();
@@ -519,16 +938,27 @@ export const firebasePortalService = {
       throw new Error('You already have an active claim for this item. Track it in My Claims.');
     }
 
-    const item = await this.getItemById(safeItemId);
-    if (!item) throw new Error('Item not found.');
+    const foundSnap = await getDoc(doc(db, 'found_items', safeItemId));
+    if (!foundSnap.exists()) {
+      throw new Error('Only found items can be claimed through verification.');
+    }
+    const item = buildCampusItemFromDoc(foundSnap.id, foundSnap.data(), 'found');
     if (item.status === 'returned' || item.status === 'closed') {
       throw new Error('This item has already been returned or closed.');
     }
 
     const claimId = `claim-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const claimPath = `claims/${claimId}`;
-    const safeProof = clampString(payload.private_proof, 10, 1000, 'Private proof details provided.');
 
+    let supportingName = payload.supporting_file_name?.trim().slice(0, 120);
+    let supportingUrl: string | undefined;
+    if (payload.supporting_file) {
+      const uploaded = await this.uploadClaimSupportingFile(profile.id, claimId, payload.supporting_file);
+      supportingName = uploaded.name;
+      supportingUrl = uploaded.url;
+    }
+
+    const safeProof = clampString(payload.private_proof, 10, 1000, 'Private proof details provided.');
     const claimDoc: Record<string, unknown> = {
       itemId: safeItemId,
       claimantId: profile.id,
@@ -540,8 +970,11 @@ export const firebasePortalService = {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (payload.supporting_file_name?.trim()) {
-      claimDoc.supportingFileName = payload.supporting_file_name.trim().slice(0, 120);
+    if (supportingName) {
+      claimDoc.supportingFileName = supportingName;
+    }
+    if (supportingUrl) {
+      claimDoc.supportingFileUrl = supportingUrl;
     }
 
     try {
@@ -577,7 +1010,15 @@ export const firebasePortalService = {
       });
 
       await batch.commit();
-      return buildClaimFromDoc(claimId, { ...claimDoc, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, item);
+      return buildClaimFromDoc(
+        claimId,
+        {
+          ...claimDoc,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        item
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, claimPath);
     }
@@ -637,7 +1078,7 @@ export const firebasePortalService = {
           updatedAt: serverTimestamp(),
         });
 
-        batch.update(doc(db, 'items', existing.item_id), {
+        batch.update(doc(db, 'found_items', existing.item_id), {
           status: 'claimed',
           updatedAt: serverTimestamp(),
         });
@@ -750,7 +1191,7 @@ export const firebasePortalService = {
         status: 'completed',
         updatedAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'items', existing.item_id), {
+      batch.update(doc(db, 'found_items', existing.item_id), {
         status: 'returned',
         updatedAt: serverTimestamp(),
       });
@@ -793,6 +1234,44 @@ export const firebasePortalService = {
       }
       handleFirestoreError(error, OperationType.UPDATE, handoverPath);
     }
+  },
+
+  subscribeNotifications(
+    userId: string,
+    onUpdate: (items: NotificationItem[]) => void
+  ): Unsubscribe {
+    const safeUid = sanitizeId(userId);
+    const notifPath = 'notifications';
+    const q = query(
+      collection(db, notifPath),
+      where('userId', '==', safeUid),
+      limit(50)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              user_id: String(data.userId || ''),
+              type: data.type as NotificationType,
+              title: String(data.title || ''),
+              message: String(data.message || ''),
+              related_item_id: typeof data.relatedItemId === 'string' ? data.relatedItemId : undefined,
+              related_claim_id: typeof data.relatedClaimId === 'string' ? data.relatedClaimId : undefined,
+              is_read: Boolean(data.isRead),
+              created_at: toIsoString(data.createdAt),
+            };
+          })
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, notifPath);
+      }
+    );
   },
 
   async listNotifications(): Promise<NotificationItem[]> {
@@ -914,17 +1393,22 @@ export const firebasePortalService = {
 
   async reportIssue(itemId: string, reason: string, details: string): Promise<IssueReport> {
     const profile = await this.ensureCurrentUserProfile();
-    if (!profile) throw new Error('Please sign in to report a listing issue.');
+    if (!profile) throw new Error('Please sign in with a verified email to report a listing issue.');
 
     const safeItemId = sanitizeId(itemId);
-    const issueId = `issue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const issuePath = `items/${safeItemId}/issues/${issueId}`;
+    const located = await this.getItemLocation(safeItemId);
+    if (!located) throw new Error('Item not found.');
+
+    const itemType: ItemType = located.col === 'lost_items' ? 'lost' : 'found';
+    const reportId = `report-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const reportPath = `reports/${reportId}`;
 
     try {
       const safeReason = clampString(reason, 3, 120, 'Suspicious listing');
       const safeDetails = clampString(details, 5, 600, 'Reported by campus member.');
-      await setDoc(doc(db, 'items', safeItemId, 'issues', issueId), {
+      await setDoc(doc(db, 'reports', reportId), {
         itemId: safeItemId,
+        itemType,
         reporterId: profile.id,
         reason: safeReason,
         details: safeDetails,
@@ -933,8 +1417,9 @@ export const firebasePortalService = {
         updatedAt: serverTimestamp(),
       });
       return {
-        id: issueId,
+        id: reportId,
         item_id: safeItemId,
+        item_type: itemType,
         reporter_id: profile.id,
         reason: safeReason,
         details: safeDetails,
@@ -942,15 +1427,15 @@ export const firebasePortalService = {
         created_at: new Date().toISOString(),
       };
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, issuePath);
+      handleFirestoreError(error, OperationType.CREATE, reportPath);
     }
   },
 
   async listIssueReports(): Promise<IssueReport[]> {
-    const pathLabel = 'items/*/issues';
+    const reportsPath = 'reports';
     try {
       const snap = await getDocs(
-        query(collectionGroup(db, 'issues'), where('status', 'in', ['open', 'resolved']), limit(50))
+        query(collection(db, reportsPath), where('status', 'in', ['open', 'resolved']), limit(50))
       );
       return snap.docs
         .map((d) => {
@@ -958,6 +1443,7 @@ export const firebasePortalService = {
           return {
             id: d.id,
             item_id: String(data.itemId || ''),
+            item_type: (data.itemType === 'lost' ? 'lost' : 'found') as ItemType,
             reporter_id: String(data.reporterId || ''),
             reason: String(data.reason || ''),
             details: String(data.details || ''),
@@ -967,33 +1453,94 @@ export const firebasePortalService = {
         })
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, pathLabel);
+      handleFirestoreError(error, OperationType.LIST, reportsPath);
     }
   },
 
-  async resolveIssueReport(issueId: string, itemId?: string): Promise<void> {
-    const safeIssueId = sanitizeId(issueId);
+  async resolveIssueReport(reportId: string): Promise<void> {
+    const safeReportId = sanitizeId(reportId);
+    const reportPath = `reports/${safeReportId}`;
     try {
-      if (itemId) {
-        const safeItemId = sanitizeId(itemId);
-        await updateDoc(doc(db, 'items', safeItemId, 'issues', safeIssueId), {
-          status: 'resolved',
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      }
-      const snap = await getDocs(
-        query(collectionGroup(db, 'issues'), where('status', 'in', ['open', 'resolved']), limit(50))
-      );
-      const target = snap.docs.find((d) => d.id === safeIssueId);
-      if (target) {
-        await updateDoc(target.ref, {
-          status: 'resolved',
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await updateDoc(doc(db, 'reports', safeReportId), {
+        status: 'resolved',
+        updatedAt: serverTimestamp(),
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `issues/${safeIssueId}`);
+      handleFirestoreError(error, OperationType.UPDATE, reportPath);
+    }
+  },
+
+  async listAllUsers(): Promise<User[]> {
+    const usersPath = 'users';
+    try {
+      const snap = await getDocs(query(collection(db, usersPath), limit(100)));
+      return snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            full_name: String(data.fullName || 'Campus Member'),
+            college_email: String(data.collegeEmail || ''),
+            student_id: String(data.studentId || ''),
+            department: String(data.department || 'Campus'),
+            role: (data.role as UserRole) || 'student',
+          };
+        })
+        .sort((a, b) => a.full_name.localeCompare(b.full_name));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, usersPath);
+    }
+  },
+
+  async updateUserRole(targetUser: User, nextRole: UserRole): Promise<void> {
+    const actor = await this.ensureCurrentUserProfile();
+    if (!actor || actor.role !== 'admin') {
+      throw new Error('Only portal administrators can update member roles.');
+    }
+
+    const safeTargetId = sanitizeId(targetUser.id);
+    const userPath = `users/${safeTargetId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', safeTargetId), {
+        role: nextRole,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (nextRole === 'admin') {
+        batch.set(doc(db, 'admins', safeTargetId), {
+          uid: safeTargetId,
+          email: targetUser.college_email.slice(0, 160),
+          grantedBy: actor.id,
+          createdAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'staff', safeTargetId));
+      } else if (nextRole === 'staff') {
+        batch.set(doc(db, 'staff', safeTargetId), {
+          uid: safeTargetId,
+          email: targetUser.college_email.slice(0, 160),
+          grantedBy: actor.id,
+          createdAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'admins', safeTargetId));
+      } else {
+        batch.delete(doc(db, 'admins', safeTargetId));
+        batch.delete(doc(db, 'staff', safeTargetId));
+      }
+
+      const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      batch.set(doc(db, 'activity_logs', logId), {
+        actorId: actor.id,
+        actorName: clampString(actor.full_name, 2, 80, 'Portal Admin'),
+        actorRole: actor.role,
+        action: `Updated member role to ${nextRole}`,
+        targetLabel: clampString(targetUser.full_name, 1, 140, targetUser.college_email),
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
   },
 
@@ -1026,7 +1573,7 @@ export const firebasePortalService = {
 
   async seedInitialCampusItems(): Promise<number> {
     const profile = await this.ensureCurrentUserProfile();
-    if (!profile) throw new Error('Sign in with Google first to initialize sample Firestore items.');
+    if (!profile) throw new Error('Sign in with a verified staff/admin account to initialize collections.');
 
     const metaRef = doc(db, 'meta', 'seed_v1');
     try {
@@ -1111,11 +1658,30 @@ export const firebasePortalService = {
       ];
 
       const batch = writeBatch(db);
+
+      ITEM_CATEGORIES.forEach((catName, idx) => {
+        const slug = catName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        batch.set(doc(db, 'categories', `cat-${slug}`), {
+          name: catName,
+          slug,
+          active: true,
+          sortOrder: idx + 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+
       samples.forEach((sample, idx) => {
-        const itemId = `seed-item-${idx + 1}`;
-        batch.set(doc(db, 'items', itemId), {
+        const targetCol = collectionForItemType(sample.type);
+        const itemId = `seed-${sample.type}-${idx + 1}`;
+        batch.set(doc(db, targetCol, itemId), {
           reporterId: profile.id,
-          reporterLabel: clampString(`Verified Campus Member · ${profile.department}`, 2, 100, 'Verified Campus Member'),
+          reporterLabel: clampString(
+            `Verified Campus Member · ${profile.department}`,
+            2,
+            100,
+            'Verified Campus Member'
+          ),
           type: sample.type,
           category: sample.category,
           title: sample.title,

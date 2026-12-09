@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AppShell } from '../components/layout/AppShell';
+import { useAuth } from '../context/AuthContext';
 import { notificationService } from '../services/notificationService';
 import { NotificationItem, NotificationType } from '../types/models';
 import { PremiumButton, PremiumLinkButton, Tilt3DCard } from '../components/ui/MotionPrimitives';
@@ -52,32 +53,30 @@ function getNotificationIcon(type: NotificationType) {
 }
 
 export const NotificationsPage: React.FC = () => {
+  const { user, authReady } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const list = await notificationService.listNotifications();
-      setNotifications(list);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    load();
-  }, []);
+    if (!authReady || !user) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsubscribe = notificationService.subscribeNotifications(user.id, (list) => {
+      setNotifications(list);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, [authReady, user]);
 
   const handleMarkAllRead = async () => {
     await notificationService.markAllAsRead();
-    await load();
   };
 
   const handleMarkOne = async (id: string) => {
     await notificationService.markAsRead(id);
-    await load();
   };
 
   const visible =

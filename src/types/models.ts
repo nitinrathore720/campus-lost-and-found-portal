@@ -34,6 +34,14 @@ export const CAMPUS_LOCATIONS = [
 
 export type CampusLocation = (typeof CAMPUS_LOCATIONS)[number];
 
+export interface CategoryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  active: boolean;
+  sort_order: number;
+}
+
 export interface User {
   id: string;
   full_name: string;
@@ -82,6 +90,7 @@ export interface Claim {
   claimant_id: string;
   private_proof: string;
   supporting_file_name?: string;
+  supporting_file_url?: string;
   supporting_file_data?: string;
   status: ClaimStatus;
   handover_code?: string;
@@ -131,6 +140,7 @@ export interface NotificationPreferences {
 export interface IssueReport {
   id: string;
   item_id: string;
+  item_type?: ItemType;
   reporter_id: string;
   reason: string;
   details: string;
@@ -169,9 +179,10 @@ export interface ItemFilterParams {
 }
 
 export interface AuthSession {
-  user: User;
+  user: User | null;
   token: string;
-  is_demo: boolean;
+  email_verified: boolean;
+  pending_email?: string;
 }
 
 export interface SimilarItemMatch {

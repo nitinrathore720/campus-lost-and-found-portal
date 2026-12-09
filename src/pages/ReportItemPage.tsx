@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -26,7 +26,6 @@ import {
 } from '../types/models';
 import { itemService } from '../services/itemService';
 import { aiService } from '../services/aiService';
-import { isDemoMode } from '../services/config';
 import { validateImageFile } from '../utils/itemLogic';
 import {
   PremiumButton,
@@ -52,6 +51,7 @@ interface UploadedPhoto {
   id: string;
   name: string;
   dataUrl: string;
+  file: File;
 }
 
 export const ReportItemPage: React.FC = () => {
@@ -60,12 +60,17 @@ export const ReportItemPage: React.FC = () => {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [reportType, setReportType] = useState<ItemType>(initialType);
+  const [categories, setCategories] = useState<string[]>([...ITEM_CATEGORIES]);
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [aiHelping, setAiHelping] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdItem, setCreatedItem] = useState<PublicItem | null>(null);
+
+  useEffect(() => {
+    itemService.listCategories().then(setCategories).catch(() => {});
+  }, []);
 
   const form = useForm<Step2Values>({
     resolver: zodResolver(step2Schema),
@@ -132,6 +137,7 @@ export const ReportItemPage: React.FC = () => {
               id: `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               name: file.name,
               dataUrl: String(reader.result || ''),
+              file,
             });
           reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
           reader.readAsDataURL(file);
@@ -169,7 +175,7 @@ export const ReportItemPage: React.FC = () => {
           description: values.description,
           distinguishing_note: values.distinguishing_note,
         },
-        photos.map((p) => p.dataUrl)
+        photos.map((p) => p.file)
       );
       setCreatedItem(created);
     } catch (err) {
@@ -371,11 +377,7 @@ export const ReportItemPage: React.FC = () => {
                   iconLeft={<Wand2 className="w-3.5 h-3.5 text-[#E2C792]" />}
                   className="px-3.5 py-2 text-xs"
                 >
-                  {aiHelping
-                    ? 'Refining...'
-                    : isDemoMode()
-                      ? 'AI Suggest & Refine (Demo)'
-                      : 'AI Suggest & Refine'}
+                  {aiHelping ? 'Refining...' : 'AI Suggest & Refine'}
                 </PremiumButton>
               </div>
 
@@ -422,7 +424,7 @@ export const ReportItemPage: React.FC = () => {
                       {...form.register('category')}
                       className="w-full px-3 py-2.5 rounded-xl input-obsidian text-sm"
                     >
-                      {ITEM_CATEGORIES.map((cat) => (
+                      {categories.map((cat) => (
                         <option key={cat} value={cat}>
                           {cat}
                         </option>

@@ -1,12 +1,12 @@
 {
-  "projectId": "argon-dryad-jv0ns",
-  "appId": "1:825339042246:web:cfbd24e77001baea72fac7",
-  "apiKey": "AIzaSyDnRECb9j63-1z5GkZZQ2vEDy6TOxU_pDw",
-  "authDomain": "argon-dryad-jv0ns.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-campuslostfoundp-1925a094-0032-4905-bede-0d811ef1c823",
-  "storageBucket": "argon-dryad-jv0ns.firebasestorage.app",
-  "messagingSenderId": "825339042246",
+  "projectId": "gen-lang-client-0070800808",
+  "appId": "1:681192029926:web:214988269d1f3384b7c527",
+  "apiKey": "AIzaSyDfMWoWQ0h4FOXpWoYjBGGVu-oOA6a0pGk",
+  "authDomain": "gen-lang-client-0070800808.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-campuslostandfou-04cb729a-ec32-4cc1-b0f2-589972da215f",
+  "storageBucket": "gen-lang-client-0070800808.firebasestorage.app",
+  "messagingSenderId": "681192029926",
   "measurementId": "",
-  "oAuthClientId": "825339042246-8kb3qgs2jgf5e73r5ngdu9cruj716uj1.apps.googleusercontent.com",
+  "oAuthClientId": "681192029926-u4m1bg1e88tujfi5dijn34l1c7k1gqpv.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

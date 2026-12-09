@@ -5,7 +5,8 @@ import {
   HelpCircle,
   Lock,
   LogOut,
-  RotateCcw,
+  PencilLine,
+  Save,
   ShieldCheck,
   User as UserIcon,
 } from 'lucide-react';
@@ -14,7 +15,6 @@ import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
 import { notificationService } from '../services/notificationService';
-import { resetDemoDb } from '../services/demoStore';
 import { NotificationPreferences } from '../types/models';
 import { PremiumButton, Tilt3DCard } from '../components/ui/MotionPrimitives';
 
@@ -33,12 +33,12 @@ const FAQS = [
   },
   {
     q: 'Can students access the Admin Panel?',
-    a: 'No. Only staff and admin roles can inspect private claim proofs, approve/reject claims, or confirm handovers. In production API mode, the backend enforces this.',
+    a: 'No. Only staff and admin roles can inspect private claim proofs, approve/reject claims, or confirm handovers. Firestore Security Rules enforce this strictly.',
   },
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { user, isDemo, logout } = useAuth();
+  const { user, logout, updateProfile } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') === 'help' ? 'help' : 'profile';
@@ -54,6 +54,25 @@ export const SettingsPage: React.FC = () => {
   const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' });
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState({
+    full_name: user?.full_name || '',
+    student_id: user?.student_id || '',
+    department: user?.department || '',
+  });
+
+  useEffect(() => {
+    if (user) {
+      setProfileForm({
+        full_name: user.full_name,
+        student_id: user.student_id,
+        department: user.department,
+      });
+    }
+  }, [user]);
+
   useEffect(() => {
     if (searchParams.get('tab') === 'help') {
       setTab('help');
@@ -61,7 +80,7 @@ export const SettingsPage: React.FC = () => {
   }, [searchParams]);
 
   useEffect(() => {
-    notificationService.getPreferences().then(setPrefs);
+    notificationService.getPreferences().then(setPrefs).catch(() => {});
   }, []);
 
   const handleTogglePref = async (key: keyof NotificationPreferences) => {
@@ -70,6 +89,39 @@ export const SettingsPage: React.FC = () => {
     await notificationService.updatePreferences(next);
     setSavedNotice('Notification preferences saved.');
     window.setTimeout(() => setSavedNotice(null), 2500);
+  };
+
+  const handleProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError(null);
+    if (profileForm.full_name.trim().length < 2) {
+      setProfileError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (profileForm.student_id.trim().length < 3) {
+      setProfileError('Student / Staff ID must be at least 3 characters.');
+      return;
+    }
+    if (profileForm.department.trim().length < 2) {
+      setProfileError('Department must be at least 2 characters.');
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      await updateProfile({
+        full_name: profileForm.full_name,
+        student_id: profileForm.student_id,
+        department: profileForm.department,
+      });
+      setEditingProfile(false);
+      setSavedNotice('Profile details updated in Firestore.');
+      window.setTimeout(() => setSavedNotice(null), 2500);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Unable to save profile.');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -90,11 +142,6 @@ export const SettingsPage: React.FC = () => {
     } catch (err) {
       setPasswordError(err instanceof Error ? err.message : 'Unable to update password.');
     }
-  };
-
-  const handleResetDemo = () => {
-    resetDemoDb();
-    setSavedNotice('Demo database reset to initial seeded state.');
   };
 
   const handleLogout = async () => {
@@ -159,46 +206,133 @@ export const SettingsPage: React.FC = () => {
 
         {tab === 'profile' && (
           <div className="glass-obsidian rounded-3xl p-6 space-y-5">
-            <h2 className="font-display font-bold text-lg text-white">Campus Member Profile</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
-                <div className="text-xs text-slate-400">Full Name</div>
-                <div className="font-semibold text-white mt-0.5">{user?.full_name}</div>
-              </Tilt3DCard>
-              <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
-                <div className="text-xs text-slate-400">College Email (Private)</div>
-                <div className="font-semibold text-white mt-0.5">{user?.college_email}</div>
-              </Tilt3DCard>
-              <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
-                <div className="text-xs text-slate-400">Student / Staff ID (Private)</div>
-                <div className="font-mono font-semibold text-[#E2C792] mt-0.5">
-                  {user?.student_id}
-                </div>
-              </Tilt3DCard>
-              <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
-                <div className="text-xs text-slate-400">Department &amp; Role</div>
-                <div className="font-semibold text-white mt-0.5 capitalize">
-                  {user?.department} · {user?.role}
-                </div>
-              </Tilt3DCard>
-            </div>
-
-            <div className="pt-4 border-t border-white/8 flex flex-wrap items-center justify-between gap-3">
-              {isDemo ? (
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display font-bold text-lg text-white">Campus Member Profile</h2>
+              {!editingProfile && (
                 <PremiumButton
                   type="button"
                   variant="secondary"
-                  onClick={handleResetDemo}
-                  iconLeft={<RotateCcw className="w-3.5 h-3.5 text-[#E2C792]" />}
-                  className="px-4 py-2 text-xs"
+                  onClick={() => {
+                    setProfileError(null);
+                    setEditingProfile(true);
+                  }}
+                  iconLeft={<PencilLine className="w-3.5 h-3.5 text-[#E2C792]" />}
+                  className="px-3.5 py-2 text-xs"
                 >
-                  Reset Demo Seed Data
+                  Edit Profile
                 </PremiumButton>
-              ) : (
-                <span className="text-xs text-slate-400">
-                  Signed in via Campus Portal Backend API
-                </span>
               )}
+            </div>
+
+            {editingProfile ? (
+              <form onSubmit={handleProfileSubmit} className="space-y-4">
+                {profileError && (
+                  <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200">
+                    {profileError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="prof-name"
+                      className="block text-xs font-semibold text-slate-200 mb-1"
+                    >
+                      Full Name
+                    </label>
+                    <input
+                      id="prof-name"
+                      type="text"
+                      required
+                      value={profileForm.full_name}
+                      onChange={(e) =>
+                        setProfileForm((prev) => ({ ...prev, full_name: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl input-obsidian text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prof-id"
+                      className="block text-xs font-semibold text-slate-200 mb-1"
+                    >
+                      Student / Staff ID
+                    </label>
+                    <input
+                      id="prof-id"
+                      type="text"
+                      required
+                      value={profileForm.student_id}
+                      onChange={(e) =>
+                        setProfileForm((prev) => ({ ...prev, student_id: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl input-obsidian text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prof-dept"
+                      className="block text-xs font-semibold text-slate-200 mb-1"
+                    >
+                      Department
+                    </label>
+                    <input
+                      id="prof-dept"
+                      type="text"
+                      required
+                      value={profileForm.department}
+                      onChange={(e) =>
+                        setProfileForm((prev) => ({ ...prev, department: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl input-obsidian text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <PremiumButton
+                    type="submit"
+                    variant="primary"
+                    loading={profileSaving}
+                    iconLeft={<Save className="w-3.5 h-3.5" />}
+                    className="px-4 py-2 text-xs"
+                  >
+                    Save Changes
+                  </PremiumButton>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProfile(false)}
+                    className="px-4 py-2 rounded-xl border border-white/12 text-xs font-semibold text-slate-300 hover:bg-white/6 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
+                  <div className="text-xs text-slate-400">Full Name</div>
+                  <div className="font-semibold text-white mt-0.5">{user?.full_name}</div>
+                </Tilt3DCard>
+                <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
+                  <div className="text-xs text-slate-400">College Email (Private)</div>
+                  <div className="font-semibold text-white mt-0.5">{user?.college_email}</div>
+                </Tilt3DCard>
+                <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
+                  <div className="text-xs text-slate-400">Student / Staff ID (Private)</div>
+                  <div className="font-mono font-semibold text-[#E2C792] mt-0.5">
+                    {user?.student_id}
+                  </div>
+                </Tilt3DCard>
+                <Tilt3DCard maxTilt={4} className="p-4 rounded-2xl">
+                  <div className="text-xs text-slate-400">Department &amp; Role</div>
+                  <div className="font-semibold text-white mt-0.5 capitalize">
+                    {user?.department} · {user?.role}
+                  </div>
+                </Tilt3DCard>
+              </div>
+            )}
+
+            <div className="pt-4 border-t border-white/8 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-slate-400">Authenticated with Google Firebase</span>
 
               <PremiumButton
                 type="button"
@@ -280,9 +414,9 @@ export const SettingsPage: React.FC = () => {
                 Privacy Architecture
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Public item queries return sanitized DTOs omitting reporter emails, student IDs, and
-                private claim proofs. Role checks in the frontend are strictly for UI navigation; in
-                API mode, the backend server enforces role authorization on all endpoints.
+                Public item queries omit reporter emails, student IDs, and private claim proofs.
+                Role checks and ownership isolation are enforced directly by Firebase Authentication
+                and Cloud Firestore Security Rules.
               </p>
             </div>
           </div>

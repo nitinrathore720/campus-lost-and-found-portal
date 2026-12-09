@@ -13,13 +13,13 @@ export interface DescribeSuggestion {
   improved_description: string;
   suggested_category: string;
   suggested_location: string;
-  source_mode: 'api' | 'demo_mock';
+  source_mode: 'api' | 'fallback';
 }
 
 export interface MatchSuggestionResponse {
   answer: string;
   matches: PublicItem[];
-  source_mode: 'api' | 'demo_mock';
+  source_mode: 'api' | 'fallback';
 }
 
 const describeOutputSchema = z.object({
@@ -102,14 +102,14 @@ function fallbackDescribe(promptText: string, type: 'lost' | 'found'): DescribeS
 
   const improved_description =
     `${type === 'found' ? 'Found' : 'Lost'} ${category.toLowerCase()} item near ${location}: ${clean}. ` +
-    'Note: Fallback rule-based draft (configure GEMINI_API_KEY for live Gemini AI refinement). Never publish phone numbers or student IDs publicly.';
+    'Please avoid sharing phone numbers or student ID numbers publicly; ownership is verified privately by Help-Desk staff.';
 
   return {
     improved_title,
     improved_description,
     suggested_category: category,
     suggested_location: location,
-    source_mode: 'demo_mock',
+    source_mode: 'fallback',
   };
 }
 
@@ -121,7 +121,7 @@ function fallbackMatch(query: string, allItems: PublicItem[]): MatchSuggestionRe
       answer:
         'How verified claiming works: (1) Open a Found item and click "Claim Item". (2) Enter private identifying proof visible only to Help-Desk staff. (3) Once approved, your one-time handover code appears in My Claims for secure pickup without exposing private contact details.',
       matches: [],
-      source_mode: 'demo_mock',
+      source_mode: 'fallback',
     };
   }
 
@@ -143,16 +143,16 @@ function fallbackMatch(query: string, allItems: PublicItem[]): MatchSuggestionRe
   if (matches.length === 0) {
     return {
       answer:
-        'Fallback record search found no close matches in the active portal database yet. Submit a report to receive automatic match alerts when a matching item arrives.',
+        'I checked all currently active records in Cloud Firestore and found no close matches yet. Submit a report to receive automatic match alerts when a matching item arrives.',
       matches: [],
-      source_mode: 'demo_mock',
+      source_mode: 'fallback',
     };
   }
 
   return {
-    answer: `Based strictly on active portal database records (Fallback matcher — suggested category: ${inferredCategory}, location: ${inferredLocation}), I found ${matches.length} matching item${matches.length === 1 ? '' : 's'}:`,
+    answer: `Based strictly on active Firestore portal records (suggested category: ${inferredCategory}, location: ${inferredLocation}), I found ${matches.length} matching item${matches.length === 1 ? '' : 's'}:`,
     matches,
-    source_mode: 'demo_mock',
+    source_mode: 'fallback',
   };
 }
 

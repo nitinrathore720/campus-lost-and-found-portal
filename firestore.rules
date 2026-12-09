@@ -34,7 +34,12 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && 'email' in request.auth.token && request.auth.token.email.lower() == 'nitinrathore1230@gmail.com';
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && (
+          request.auth.token.email.lower() == 'nitin.gla_cs26@gla.ac.in' ||
+          request.auth.token.email.lower() == 'nitinrathore1230@gmail.com'
+        );
     }
 
     function isAdmin() {
@@ -80,12 +85,23 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidCampusItem(data) {
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'active', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'slug', 'active', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 48
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 48 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampusItem(data, expectedType) {
       return data.keys().hasAll(['reporterId', 'reporterLabel', 'type', 'category', 'title', 'location', 'description', 'status', 'photoUrls', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['reporterId', 'reporterLabel', 'type', 'category', 'title', 'location', 'description', 'status', 'dateEvent', 'distinguishingNote', 'photoUrls', 'createdAt', 'updatedAt'])
         && isValidId(data.reporterId)
         && data.reporterLabel is string && data.reporterLabel.size() >= 2 && data.reporterLabel.size() <= 100
-        && data.type is string && data.type.size() <= 10 && data.type in ['lost', 'found']
+        && data.type is string && data.type.size() <= 10 && data.type == expectedType
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
         && data.location is string && data.location.size() >= 2 && data.location.size() <= 80
@@ -94,16 +110,16 @@ service cloud.firestore {
         && (!('dateEvent' in data) || (data.dateEvent is string && data.dateEvent.size() <= 32))
         && (!('distinguishingNote' in data) || (data.distinguishingNote is string && data.distinguishingNote.size() <= 240))
         && data.photoUrls is list && data.photoUrls.size() <= 4
-        && (data.photoUrls.size() == 0 || (data.photoUrls[0] is string && data.photoUrls[0].size() >= 1 && data.photoUrls[0].size() <= 512))
+        && (data.photoUrls.size() == 0 || (data.photoUrls[0] is string && data.photoUrls[0].size() >= 1 && data.photoUrls[0].size() <= 1024))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidIssueReport(data, itemId) {
-      return data.keys().hasAll(['itemId', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['itemId', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+    function isValidIssueReport(data) {
+      return data.keys().hasAll(['itemId', 'itemType', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'itemType', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.itemId)
-        && data.itemId == itemId
+        && data.itemType is string && data.itemType in ['lost', 'found']
         && isValidId(data.reporterId)
         && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 120
         && data.details is string && data.details.size() >= 5 && data.details.size() <= 600
@@ -114,7 +130,7 @@ service cloud.firestore {
 
     function isValidItemClaim(data) {
       return data.keys().hasAll(['itemId', 'claimantId', 'claimantName', 'claimantDepartment', 'claimantStudentId', 'privateProof', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['itemId', 'claimantId', 'claimantName', 'claimantDepartment', 'claimantStudentId', 'privateProof', 'supportingFileName', 'status', 'handoverCode', 'reviewerNote', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'claimantId', 'claimantName', 'claimantDepartment', 'claimantStudentId', 'privateProof', 'supportingFileName', 'supportingFileUrl', 'status', 'handoverCode', 'reviewerNote', 'reviewedBy', 'createdAt', 'updatedAt'])
         && isValidId(data.itemId)
         && isValidId(data.claimantId)
         && data.claimantName is string && data.claimantName.size() >= 2 && data.claimantName.size() <= 80
@@ -122,6 +138,7 @@ service cloud.firestore {
         && data.claimantStudentId is string && data.claimantStudentId.size() >= 3 && data.claimantStudentId.size() <= 32
         && data.privateProof is string && data.privateProof.size() >= 10 && data.privateProof.size() <= 1000
         && (!('supportingFileName' in data) || (data.supportingFileName is string && data.supportingFileName.size() <= 120))
+        && (!('supportingFileUrl' in data) || (data.supportingFileUrl is string && data.supportingFileUrl.size() <= 1024))
         && data.status is string && data.status.size() <= 16 && data.status in ['pending', 'approved', 'rejected', 'completed', 'withdrawn']
         && (!('handoverCode' in data) || (data.handoverCode is string && data.handoverCode.size() <= 16))
         && (!('reviewerNote' in data) || (data.reviewerNote is string && data.reviewerNote.size() <= 500))
@@ -187,7 +204,7 @@ service cloud.firestore {
       return data.keys().hasAll(['seededBy', 'itemCount', 'createdAt'])
         && data.keys().hasOnly(['seededBy', 'itemCount', 'createdAt'])
         && isValidId(data.seededBy)
-        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 20
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 30
         && data.createdAt is timestamp;
     }
 
@@ -247,55 +264,101 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // Public-Safe Lost & Found Item Catalog (Zero PII)
-    match /items/{itemId} {
+    // Campus Item Categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (resource == null || existing().active == true || isStaffOrAdmin());
+      allow list: if existing().active == true || isStaffOrAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaffOrAdmin();
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Public-Safe Lost Items Catalog (Zero PII)
+    match /lost_items/{itemId} {
       allow get: if isValidId(itemId) && (resource == null || existing().status in ['active', 'matched', 'claimed', 'returned', 'closed']);
       allow list: if existing().status in ['active', 'matched', 'claimed', 'returned', 'closed'];
       allow create: if isVerifiedUser()
         && isValidId(itemId)
-        && isValidCampusItem(incoming())
+        && isValidCampusItem(incoming(), 'lost')
         && incoming().reporterId == request.auth.uid
         && incoming().status == 'active'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(itemId)
-        && isValidCampusItem(incoming())
+        && isValidCampusItem(incoming(), 'lost')
         && incoming().reporterId == existing().reporterId
+        && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Staff/Admin moderation & lifecycle status transition
           (isStaffOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'status', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt'])) ||
-          // Reporter editing active/matched listing (cannot alter status or terminal items)
           (existing().reporterId == request.auth.uid && !(existing().status in ['returned', 'closed']) && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt']))
         );
       allow delete: if isValidId(itemId) && isStaffOrAdmin();
+    }
 
-      // Nested Item Issue Reports (Master Gate checks parent item existence)
-      match /issues/{issueId} {
-        allow get: if isValidId(itemId) && isValidId(issueId) && isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
-        allow list: if isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
-        allow create: if isVerifiedUser()
-          && isValidId(itemId)
-          && isValidId(issueId)
-          && isValidIssueReport(incoming(), itemId)
-          && incoming().reporterId == request.auth.uid
-          && incoming().status == 'open'
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/items/$(itemId));
-        allow update: if isStaffOrAdmin()
-          && isValidId(itemId)
-          && isValidId(issueId)
-          && isValidIssueReport(incoming(), itemId)
-          && existing().status == 'open'
-          && incoming().status == 'resolved'
-          && incoming().reporterId == existing().reporterId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      }
+    // Public-Safe Found Items Catalog (Zero PII)
+    match /found_items/{itemId} {
+      allow get: if isValidId(itemId) && (resource == null || existing().status in ['active', 'matched', 'claimed', 'returned', 'closed']);
+      allow list: if existing().status in ['active', 'matched', 'claimed', 'returned', 'closed'];
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidCampusItem(incoming(), 'found')
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidCampusItem(incoming(), 'found')
+        && incoming().reporterId == existing().reporterId
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isStaffOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'status', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt'])) ||
+          (existing().reporterId == request.auth.uid && !(existing().status in ['returned', 'closed']) && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'location', 'description', 'dateEvent', 'distinguishingNote', 'photoUrls', 'updatedAt']))
+        );
+      allow delete: if isValidId(itemId) && isStaffOrAdmin();
+    }
+
+    // Listing Moderation Reports (Master Gate checks referenced lost_items or found_items existence)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
+      allow list: if isVerifiedUser() && (existing().reporterId == request.auth.uid || isStaffOrAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidIssueReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().itemType == 'lost' && exists(/databases/$(database)/documents/lost_items/$(incoming().itemId))) ||
+          (incoming().itemType == 'found' && exists(/databases/$(database)/documents/found_items/$(incoming().itemId)))
+        );
+      allow update: if isStaffOrAdmin()
+        && isValidId(reportId)
+        && isValidIssueReport(incoming())
+        && existing().status == 'open'
+        && incoming().status == 'resolved'
+        && incoming().itemId == existing().itemId
+        && incoming().itemType == existing().itemType
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
     }
 
     // Confidential Ownership Claims (Restricted to Claimant & Help-Desk Staff/Admin)
@@ -312,8 +375,8 @@ service cloud.firestore {
         && !('reviewedBy' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/items/$(incoming().itemId))
-        && !(get(/databases/$(database)/documents/items/$(incoming().itemId)).data.status in ['returned', 'closed']);
+        && exists(/databases/$(database)/documents/found_items/$(incoming().itemId))
+        && !(get(/databases/$(database)/documents/found_items/$(incoming().itemId)).data.status in ['returned', 'closed']);
       allow update: if isVerifiedUser()
         && isValidId(claimId)
         && isValidItemClaim(incoming())
@@ -426,11 +489,6 @@ service cloud.firestore {
         && (incoming().actorRole == 'student' || isStaffOrAdmin());
     }
 
-    // CollectionGroup rule for Admin Panel issue moderation queue
-    match /{path=**}/issues/{issueId} {
-      allow get, list: if isStaffOrAdmin() && existing().status in ['open', 'resolved'];
-    }
-
     // One-time sample seeding sentinel guard
     match /meta/{docId} {
       allow get: if isValidId(docId) && isSignedIn() && (resource == null || existing().itemCount >= 0);
@@ -439,7 +497,8 @@ service cloud.firestore {
         && docId == 'seed_v1'
         && isValidSeedMeta(incoming())
         && incoming().seededBy == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && isStaffOrAdmin();
     }
   }
 }

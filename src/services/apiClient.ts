@@ -1,3 +1,4 @@
+import { auth } from '../firebase';
 import { APP_CONFIG } from './config';
 
 export class ApiError extends Error {
@@ -14,16 +15,6 @@ export class ApiError extends Error {
   }
 }
 
-let inMemoryToken: string | null = null;
-
-export function getStoredToken(): string | null {
-  return inMemoryToken;
-}
-
-export function setStoredToken(token: string | null): void {
-  inMemoryToken = token;
-}
-
 interface RequestOptions extends RequestInit {
   timeoutMs?: number;
   skipAuth?: boolean;
@@ -38,15 +29,19 @@ export async function apiRequest<T>(
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
-  const token = skipAuth ? null : getStoredToken();
   const mergedHeaders = new Headers(headers);
-
   if (!(rest.body instanceof FormData) && !mergedHeaders.has('Content-Type')) {
     mergedHeaders.set('Content-Type', 'application/json');
   }
   mergedHeaders.set('X-Requested-With', 'XMLHttpRequest');
-  if (token) {
-    mergedHeaders.set('Authorization', `Bearer ${token}`);
+
+  if (!skipAuth && auth.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      mergedHeaders.set('Authorization', `Bearer ${idToken}`);
+    } catch {
+      // Proceed without token if unavailable
+    }
   }
 
   const url = `${APP_CONFIG.apiBaseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
@@ -54,7 +49,6 @@ export async function apiRequest<T>(
   try {
     const response = await fetch(url, {
       ...rest,
-      credentials: 'include',
       headers: mergedHeaders,
       signal: controller.signal,
     });

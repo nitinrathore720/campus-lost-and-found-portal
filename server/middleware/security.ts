@@ -41,7 +41,7 @@ export function createCorsMiddleware() {
         callback(null, true);
         return;
       }
-      if (allowedOrigins.has(origin) || (!serverEnv.isProduction && origin.endsWith('.run.app'))) {
+      if (allowedOrigins.has(origin) || origin.endsWith('.run.app')) {
         callback(null, true);
         return;
       }

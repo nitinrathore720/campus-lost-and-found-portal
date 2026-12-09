@@ -4,19 +4,20 @@ import {
   Activity,
   CheckCircle2,
   ClipboardCheck,
+  ExternalLink,
   KeyRound,
   Lock,
   Package,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
 import { claimService } from '../services/claimService';
-import { firebasePortalService } from '../services/firebasePortalService';
 import { itemService } from '../services/itemService';
 import {
   ActivityLog,
@@ -25,6 +26,8 @@ import {
   IssueReport,
   ItemStatus,
   PublicItem,
+  User,
+  UserRole,
 } from '../types/models';
 import { ClaimStatusBadge, ItemTypeBadge } from '../components/ui/StatusBadge';
 import {
@@ -36,15 +39,17 @@ import {
 import { formatRelativeTime } from '../utils/itemLogic';
 
 export const AdminPanelPage: React.FC = () => {
-  const { user, isDemo, isFirebase, loginWithProvider } = useAuth();
+  const { user } = useAuth();
   const isAuthorized = user?.role === 'staff' || user?.role === 'admin';
+  const isAdmin = user?.role === 'admin';
 
-  const [tab, setTab] = useState<'claims' | 'handover' | 'items' | 'logs'>('claims');
+  const [tab, setTab] = useState<'claims' | 'handover' | 'items' | 'logs' | 'users'>('claims');
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [claims, setClaims] = useState<ClaimWithItem[]>([]);
   const [items, setItems] = useState<PublicItem[]>([]);
   const [issues, setIssues] = useState<IssueReport[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
+  const [members, setMembers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -61,18 +66,20 @@ export const AdminPanelPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [s, c, it, iss, lg] = await Promise.all([
+      const [s, c, it, iss, lg, mem] = await Promise.all([
         itemService.getDashboardStats(),
         claimService.getAllClaimsForStaff(),
         itemService.listItems({}),
         itemService.listIssueReports(),
         itemService.listActivityLogs(),
+        isAdmin ? itemService.listAllUsers() : Promise.resolve([]),
       ]);
       setStats(s);
       setClaims(c);
       setItems(it);
       setIssues(iss);
       setLogs(lg);
+      setMembers(mem);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load admin data.');
     } finally {
@@ -97,24 +104,13 @@ export const AdminPanelPage: React.FC = () => {
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
             Administrative claim verification, private proof review, and handover confirmations are
-            restricted to authorized Campus Help-Desk staff and administrators. In API mode, the
-            backend strictly enforces these role permissions.
+            enforced by Firebase Security Rules for authorized Campus Help-Desk staff and
+            administrators.
           </p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
-            {isDemo ? (
-              <PremiumButton
-                type="button"
-                variant="primary"
-                onClick={() => loginWithProvider('college', 'staff')}
-                className="px-5 py-2.5 text-xs"
-              >
-                Switch to Demo Staff Account
-              </PremiumButton>
-            ) : (
-              <PremiumLinkButton to="/auth" variant="primary" className="px-5 py-2.5 text-xs">
-                Sign In with Staff Account
-              </PremiumLinkButton>
-            )}
+            <PremiumLinkButton to="/auth" variant="primary" className="px-5 py-2.5 text-xs">
+              Sign In with Staff Account
+            </PremiumLinkButton>
             <PremiumLinkButton to="/dashboard" variant="secondary" className="px-5 py-2.5 text-xs">
               Return to Dashboard
             </PremiumLinkButton>
@@ -157,19 +153,49 @@ export const AdminPanelPage: React.FC = () => {
   };
 
   const handleStatusChange = async (itemId: string, status: ItemStatus) => {
-    await itemService.updateItem(itemId, { status });
-    setFeedback(`Updated item status to "${status}".`);
-    await loadAdminData();
+    setError(null);
+    try {
+      await itemService.updateItem(itemId, { status });
+      setFeedback(`Updated item status to "${status}".`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update item status.');
+    }
   };
 
   const handleDeleteItem = async (itemId: string) => {
-    await itemService.deleteItem(itemId);
-    setFeedback('Removed item listing.');
-    await loadAdminData();
+    setError(null);
+    try {
+      await itemService.deleteItem(itemId);
+      setFeedback('Removed item listing.');
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to remove listing.');
+    }
+  };
+
+  const handleRoleUpdate = async (targetUser: User, nextRole: UserRole) => {
+    setError(null);
+    setFeedback(null);
+    try {
+      await itemService.updateUserRole(targetUser, nextRole);
+      setFeedback(`Updated ${targetUser.full_name} to ${nextRole}.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update member role.');
+    }
   };
 
   const pendingClaims = claims.filter((c) => c.status === 'pending');
   const approvedClaims = claims.filter((c) => c.status === 'approved');
+
+  const tabs: Array<{ id: typeof tab; label: string }> = [
+    { id: 'claims', label: `Review Claims (${pendingClaims.length} pending)` },
+    { id: 'handover', label: `Verify Handover (${approvedClaims.length})` },
+    { id: 'items', label: `Manage Items (${items.length})` },
+    { id: 'logs', label: `Reports & Activity (${issues.length})` },
+    ...(isAdmin ? [{ id: 'users' as const, label: `Users & Roles (${members.length})` }] : []),
+  ];
 
   return (
     <AppShell>
@@ -184,7 +210,7 @@ export const AdminPanelPage: React.FC = () => {
               Claim Verification &amp; Operations
             </h1>
           </div>
-          {isFirebase && !loading && items.length === 0 && (
+          {!loading && items.length === 0 && (
             <PremiumButton
               type="button"
               variant="secondary"
@@ -193,7 +219,7 @@ export const AdminPanelPage: React.FC = () => {
                 setSeeding(true);
                 setError(null);
                 try {
-                  const count = await firebasePortalService.seedInitialCampusItems();
+                  const count = await itemService.seedInitialCampusItems();
                   setFeedback(
                     count > 0
                       ? `Loaded ${count} sample campus items into Firestore.`
@@ -260,18 +286,13 @@ export const AdminPanelPage: React.FC = () => {
 
         {/* Section Tabs */}
         <div className="flex flex-wrap gap-2 glass-obsidian p-2 rounded-2xl">
-          {[
-            { id: 'claims', label: `Review Claims (${pendingClaims.length} pending)` },
-            { id: 'handover', label: `Verify Handover (${approvedClaims.length})` },
-            { id: 'items', label: `Manage Items (${items.length})` },
-            { id: 'logs', label: `Reports & Activity (${issues.length})` },
-          ].map((t) => {
+          {tabs.map((t) => {
             const active = tab === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id as typeof tab)}
+                onClick={() => setTab(t.id)}
                 className={`relative px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   active ? 'text-white' : 'text-slate-400 hover:text-white'
                 }`}
@@ -297,87 +318,105 @@ export const AdminPanelPage: React.FC = () => {
             {/* TAB 1: REVIEW CLAIMS */}
             {tab === 'claims' && (
               <div className="space-y-4">
-                {claims.map((claim) => (
-                  <Tilt3DCard key={claim.id} maxTilt={3} className="rounded-3xl p-5 sm:p-6">
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <ClaimStatusBadge status={claim.status} />
-                            <span className="text-xs text-slate-400">
-                              {formatRelativeTime(claim.created_at)}
-                            </span>
+                {claims.length === 0 ? (
+                  <div className="glass-obsidian rounded-3xl p-8 text-center text-sm text-slate-400">
+                    No claims submitted yet.
+                  </div>
+                ) : (
+                  claims.map((claim) => (
+                    <Tilt3DCard key={claim.id} maxTilt={3} className="rounded-3xl p-5 sm:p-6">
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <ClaimStatusBadge status={claim.status} />
+                              <span className="text-xs text-slate-400">
+                                {formatRelativeTime(claim.created_at)}
+                              </span>
+                            </div>
+                            <h2 className="font-display font-bold text-base text-white">
+                              {claim.item?.title || 'Campus Item'}
+                            </h2>
+                            <div className="text-xs text-slate-400 mt-0.5">
+                              Claimant:{' '}
+                              <strong className="text-slate-200">
+                                {claim.claimant_summary?.full_name || 'Student'}
+                              </strong>{' '}
+                              ({claim.claimant_summary?.student_id} ·{' '}
+                              {claim.claimant_summary?.department})
+                            </div>
                           </div>
-                          <h2 className="font-display font-bold text-base text-white">
-                            {claim.item?.title || 'Campus Item'}
-                          </h2>
-                          <div className="text-xs text-slate-400 mt-0.5">
-                            Claimant:{' '}
-                            <strong className="text-slate-200">
-                              {claim.claimant_summary?.full_name || 'Student'}
-                            </strong>{' '}
-                            ({claim.claimant_summary?.student_id} ·{' '}
-                            {claim.claimant_summary?.department})
-                          </div>
+                          {claim.handover_code && (
+                            <div className="font-mono text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-200">
+                              Code: {claim.handover_code}
+                            </div>
+                          )}
                         </div>
-                        {claim.handover_code && (
-                          <div className="font-mono text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-200">
-                            Code: {claim.handover_code}
+
+                        <div className="rounded-2xl bg-indigo-500/10 border border-indigo-400/25 p-4 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#E2C792]">
+                            <Lock className="w-3.5 h-3.5" />
+                            Confidential Claimant Proof (Staff-Only)
+                          </div>
+                          <p className="text-sm text-slate-100 leading-relaxed">
+                            {claim.private_proof}
+                          </p>
+                          {(claim.supporting_file_name || claim.supporting_file_url) && (
+                            <div className="text-xs text-slate-300 pt-1 flex flex-wrap items-center gap-2">
+                              <span>Attached File:</span>
+                              <strong className="text-white">
+                                {claim.supporting_file_name || 'Supporting Document'}
+                              </strong>
+                              {claim.supporting_file_url && (
+                                <a
+                                  href={claim.supporting_file_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[#E2C792] hover:underline font-semibold"
+                                >
+                                  Open File <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {claim.status === 'pending' && (
+                          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                            <input
+                              type="text"
+                              value={reviewNotes[claim.id] || ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({ ...prev, [claim.id]: e.target.value }))
+                              }
+                              placeholder="Optional verification note for claimant..."
+                              className="flex-1 px-3.5 py-2 rounded-xl input-obsidian text-xs"
+                            />
+                            <div className="flex gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleDecision(claim.id, 'approved')}
+                                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                Approve &amp; Issue Code
+                              </button>
+                              <PremiumButton
+                                type="button"
+                                variant="danger"
+                                onClick={() => handleDecision(claim.id, 'rejected')}
+                                iconLeft={<XCircle className="w-4 h-4" />}
+                                className="px-4 py-2 text-xs"
+                              >
+                                Reject
+                              </PremiumButton>
+                            </div>
                           </div>
                         )}
                       </div>
-
-                      <div className="rounded-2xl bg-indigo-500/10 border border-indigo-400/25 p-4 space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#E2C792]">
-                          <Lock className="w-3.5 h-3.5" />
-                          Confidential Claimant Proof (Staff-Only)
-                        </div>
-                        <p className="text-sm text-slate-100 leading-relaxed">
-                          {claim.private_proof}
-                        </p>
-                        {claim.supporting_file_name && (
-                          <div className="text-xs text-slate-300 pt-1">
-                            Attached File:{' '}
-                            <strong className="text-white">{claim.supporting_file_name}</strong>
-                          </div>
-                        )}
-                      </div>
-
-                      {claim.status === 'pending' && (
-                        <div className="flex flex-col sm:flex-row gap-3 pt-1">
-                          <input
-                            type="text"
-                            value={reviewNotes[claim.id] || ''}
-                            onChange={(e) =>
-                              setReviewNotes((prev) => ({ ...prev, [claim.id]: e.target.value }))
-                            }
-                            placeholder="Optional verification note for claimant..."
-                            className="flex-1 px-3.5 py-2 rounded-xl input-obsidian text-xs"
-                          />
-                          <div className="flex gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleDecision(claim.id, 'approved')}
-                              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              Approve &amp; Issue Code
-                            </button>
-                            <PremiumButton
-                              type="button"
-                              variant="danger"
-                              onClick={() => handleDecision(claim.id, 'rejected')}
-                              iconLeft={<XCircle className="w-4 h-4" />}
-                              className="px-4 py-2 text-xs"
-                            >
-                              Reject
-                            </PremiumButton>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </Tilt3DCard>
-                ))}
+                    </Tilt3DCard>
+                  ))
+                )}
               </div>
             )}
 
@@ -523,18 +562,26 @@ export const AdminPanelPage: React.FC = () => {
                             </span>
                           </div>
                           <p className="text-xs text-slate-300">{iss.details}</p>
-                          {iss.status === 'open' && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await itemService.resolveIssueReport(iss.id);
-                                await loadAdminData();
-                              }}
-                              className="text-xs font-semibold text-emerald-300 hover:underline cursor-pointer"
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <Link
+                              to={`/items/${iss.item_id}`}
+                              className="text-[11px] font-semibold text-indigo-300 hover:underline"
                             >
-                              Mark Resolved
-                            </button>
-                          )}
+                              View Reported Listing
+                            </Link>
+                            {iss.status === 'open' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await itemService.resolveIssueReport(iss.id);
+                                  await loadAdminData();
+                                }}
+                                className="text-xs font-semibold text-emerald-300 hover:underline cursor-pointer"
+                              >
+                                Mark Resolved
+                              </button>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -565,6 +612,56 @@ export const AdminPanelPage: React.FC = () => {
                     ))}
                   </ul>
                 </section>
+              </div>
+            )}
+
+            {/* TAB 5: USERS & ROLES (ADMIN ONLY) */}
+            {tab === 'users' && isAdmin && (
+              <div className="glass-obsidian rounded-3xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/10 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#E2C792]" />
+                  <h2 className="font-display font-bold text-base text-white">
+                    Campus Member Directory &amp; Role Permissions
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-white/[0.04] border-b border-white/10 text-xs font-semibold text-slate-300">
+                        <th className="py-3.5 px-4">Member</th>
+                        <th className="py-3.5 px-4">Email</th>
+                        <th className="py-3.5 px-4">Student ID &amp; Dept</th>
+                        <th className="py-3.5 px-4">Role</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 text-xs">
+                      {members.map((member) => (
+                        <tr key={member.id} className="hover:bg-white/[0.03] transition-colors">
+                          <td className="py-3 px-4 font-semibold text-white">{member.full_name}</td>
+                          <td className="py-3 px-4 text-slate-300">{member.college_email}</td>
+                          <td className="py-3 px-4 text-slate-400">
+                            {member.student_id} · {member.department}
+                          </td>
+                          <td className="py-3 px-4">
+                            <select
+                              aria-label={`Role for ${member.full_name}`}
+                              value={member.role}
+                              disabled={member.id === user?.id}
+                              onChange={(e) =>
+                                handleRoleUpdate(member, e.target.value as UserRole)
+                              }
+                              className="px-2.5 py-1 rounded-lg input-obsidian text-xs disabled:opacity-60"
+                            >
+                              <option value="student">student</option>
+                              <option value="staff">staff</option>
+                              <option value="admin">admin</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </>

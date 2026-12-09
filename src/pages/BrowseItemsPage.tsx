@@ -14,7 +14,6 @@ import {
 import { motion } from 'motion/react';
 import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
-import { firebasePortalService } from '../services/firebasePortalService';
 import { itemService } from '../services/itemService';
 import {
   CAMPUS_LOCATIONS,
@@ -36,7 +35,8 @@ import { formatRelativeTime } from '../utils/itemLogic';
 const PAGE_SIZE = 6;
 
 export const BrowseItemsPage: React.FC = () => {
-  const { isFirebase } = useAuth();
+  const { user } = useAuth();
+  const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin';
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = useState(searchParams.get('q') || '');
@@ -50,10 +50,15 @@ export const BrowseItemsPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
+  const [categories, setCategories] = useState<string[]>([...ITEM_CATEGORIES]);
   const [items, setItems] = useState<PublicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    itemService.listCategories().then(setCategories).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const qParam = searchParams.get('q');
@@ -146,7 +151,7 @@ export const BrowseItemsPage: React.FC = () => {
               iconLeft={<Sparkles className="w-3.5 h-3.5 text-[#E2C792]" />}
               className="px-3.5 py-2 text-xs whitespace-nowrap"
             >
-              Demo: Found Stationery @ Library
+              Quick Filter: Found Stationery @ Library
             </PremiumButton>
             <PremiumLinkButton
               to="/report"
@@ -208,7 +213,7 @@ export const BrowseItemsPage: React.FC = () => {
                 className="w-full px-3 py-2.5 rounded-xl input-obsidian text-sm"
               >
                 <option value="all">All Categories</option>
-                {ITEM_CATEGORIES.map((cat) => (
+                {categories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -351,7 +356,7 @@ export const BrowseItemsPage: React.FC = () => {
               so you get alerted if a match turns up.
             </p>
             <div className="flex flex-wrap justify-center gap-3 pt-1">
-              {isFirebase && !hasActiveFilters && (
+              {isStaffOrAdmin && !hasActiveFilters && (
                 <PremiumButton
                   type="button"
                   variant="secondary"
@@ -360,7 +365,7 @@ export const BrowseItemsPage: React.FC = () => {
                     setSeeding(true);
                     setError(null);
                     try {
-                      await firebasePortalService.seedInitialCampusItems();
+                      await itemService.seedInitialCampusItems();
                       const fresh = await itemService.listItems({});
                       setItems(fresh);
                     } catch (err) {

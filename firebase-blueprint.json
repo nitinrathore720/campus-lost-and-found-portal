@@ -81,6 +81,39 @@
       },
       "required": ["uid", "email", "grantedBy", "createdAt"]
     },
+    "ItemCategory": {
+      "title": "ItemCategory",
+      "description": "Campus item category definition used in Browse and Report workflows.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "slug", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
     "CampusItem": {
       "title": "CampusItem",
       "description": "Public-safe lost or found campus item listing containing zero reporter PII.",
@@ -136,7 +169,7 @@
         },
         "photoUrls": {
           "type": "array",
-          "description": "Bounded list (max 4) of item photo URLs or compact static asset paths."
+          "description": "Bounded list (max 4) of Firebase Storage download URLs or compact static asset paths."
         },
         "createdAt": {
           "type": "string",
@@ -163,13 +196,18 @@
     },
     "ItemIssueReport": {
       "title": "ItemIssueReport",
-      "description": "Moderation report attached under a parent item listing.",
+      "description": "Moderation report referencing a lost or found item listing.",
       "type": "object",
       "properties": {
         "itemId": {
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["lost", "found"],
+          "maxLength": 10
         },
         "reporterId": {
           "type": "string",
@@ -200,7 +238,7 @@
           "format": "date-time"
         }
       },
-      "required": ["itemId", "reporterId", "reason", "details", "status", "createdAt", "updatedAt"]
+      "required": ["itemId", "itemType", "reporterId", "reason", "details", "status", "createdAt", "updatedAt"]
     },
     "ItemClaim": {
       "title": "ItemClaim",
@@ -240,6 +278,10 @@
         "supportingFileName": {
           "type": "string",
           "maxLength": 120
+        },
+        "supportingFileUrl": {
+          "type": "string",
+          "maxLength": 1024
         },
         "status": {
           "type": "string",
@@ -482,13 +524,21 @@
       "schema": { "$ref": "#/entities/RoleGrant" },
       "description": "Trusted help-desk staff grant documents."
     },
-    "/items/{itemId}": {
-      "schema": { "$ref": "#/entities/CampusItem" },
-      "description": "Public-safe lost and found item catalog."
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ItemCategory" },
+      "description": "Campus item categories."
     },
-    "/items/{itemId}/issues/{issueId}": {
+    "/lost_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CampusItem" },
+      "description": "Public-safe lost campus item listings."
+    },
+    "/found_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CampusItem" },
+      "description": "Public-safe found campus item listings."
+    },
+    "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ItemIssueReport" },
-      "description": "Issue reports scoped under parent item listing."
+      "description": "Moderation issue reports referencing lost or found items."
     },
     "/claims/{claimId}": {
       "schema": { "$ref": "#/entities/ItemClaim" },
